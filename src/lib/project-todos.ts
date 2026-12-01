@@ -3,10 +3,12 @@ import {projectStore} from './mock-store'
 
 export type ProjectTodo={id:string;project_id:number;content:string;due_date?:string|null;is_completed:boolean;completed_at:string|null;revision:number;created_at:string;updated_at:string}
 export type TodoChange={id:string;projectId:number;revision:number|null;content:string;completed:boolean;dueDate?:string|null}
+export type TodoDeletion={id:string;projectId:number;revision:number}
 export type DashboardProjectTodo=ProjectTodo&{project_name:string}
 const fields='id,project_id,content,due_date,is_completed,completed_at,revision,created_at,updated_at'
 const demoTodos=new Map<string,ProjectTodo>()
 const demoOriginalContent=new Map<string,string>()
+const demoDeletedTodos=new Set<string>()
 const demoOriginalDueDate=new Map<string,string|null>()
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const date=(v:unknown):v is string=>typeof v==='string'&&Number.isFinite(Date.parse(v))
@@ -37,7 +39,7 @@ export const definiteTodoRejection=(e:unknown)=>!!e&&typeof e==='object'&&'code'
 /** Independent Todo reads. No billing/maintenance queries or global reloads. */
 export async function loadProjectTodos(projectId:number):Promise<ProjectTodo[]>{
  if(!Number.isSafeInteger(projectId)||projectId<1)throw Error('発電所を確認してください。')
- if(!hasSupabaseEnv)return structuredClone([...demoTodos.values()].filter(t=>t.project_id===projectId))
+ if(!hasSupabaseEnv)return structuredClone([...demoTodos.values()].filter(t=>t.project_id===projectId&&!demoDeletedTodos.has(t.id)))
  if(!supabase)throw Error('Todoの保存先に接続できません。')
  const rows:ProjectTodo[]=[],ids=new Set<string>();let expected:number|null=null
  for(;;){
@@ -53,7 +55,7 @@ export async function loadProjectTodos(projectId:number):Promise<ProjectTodo[]>{
 /** Dashboard: both task states on non-archived projects. Read-only under existing RLS. */
 export async function loadDashboardProjectTodos():Promise<DashboardProjectTodo[]>{
  if(!hasSupabaseEnv){
-  return [...demoTodos.values()].flatMap(t=>{const p=projectStore.getById(t.project_id);return p&&!p.archived_at?[{...structuredClone(t),project_name:p.plant_name?.trim()||p.project_name?.trim()||`発電所ID ${p.id}`}]:[]})
+  return [...demoTodos.values()].flatMap(t=>{const p=projectStore.getById(t.project_id);return p&&!p.archived_at&&!demoDeletedTodos.has(t.id)?[{...structuredClone(t),project_name:p.plant_name?.trim()||p.project_name?.trim()||`発電所ID ${p.id}`}]:[]})
    .sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id))
  }
  if(!supabase)throw Error('Todoの保存先に接続できません。')
@@ -76,6 +78,7 @@ export async function loadDashboardProjectTodos():Promise<DashboardProjectTodo[]
 export async function saveProjectTodo(input:TodoChange):Promise<ProjectTodo>{
  const change=validateTodoChange(input)
  if(!hasSupabaseEnv){
+  if(demoDeletedTodos.has(change.id))throw Error('Todoが見つかりません。読み込み直してください。')
   const previous=demoTodos.get(change.id),now=new Date().toISOString()
   if(change.revision===null){if(previous){if(previous.project_id!==change.projectId)throw Error('発電所を確認してください。');if(demoOriginalContent.get(change.id)!==change.content||change.dueDate!==undefined&&demoOriginalDueDate.get(change.id)!==change.dueDate)throw Error('同じ操作で別のTodoは追加できません。');return structuredClone(previous)}
    const t:ProjectTodo={id:change.id,project_id:change.projectId,content:change.content,due_date:change.dueDate??null,is_completed:false,completed_at:null,revision:1,created_at:now,updated_at:now};demoTodos.set(t.id,t);demoOriginalContent.set(t.id,change.content);demoOriginalDueDate.set(t.id,t.due_date??null);return structuredClone(t)}
@@ -93,4 +96,21 @@ export async function saveProjectTodo(input:TodoChange):Promise<ProjectTodo>{
  if(t.id!==change.id)throw Error('保存したTodoを確認できません。保存結果を再確認してください。')
  if(change.dueDate!==undefined&&(!Object.prototype.hasOwnProperty.call(data,'due_date')||change.revision!==null&&t.due_date!==change.dueDate))throw Error('期日の保存を確認できません。保存結果を再確認してください。')
  return t
+}
+
+export async function deleteProjectTodo({id,projectId,revision}:TodoDeletion):Promise<void>{
+ if(!uuid.test(id)||!Number.isSafeInteger(projectId)||projectId<1||!Number.isSafeInteger(revision)||revision<1)throw Error('削除するTodoを確認してください。')
+ if(!hasSupabaseEnv){
+  const t=demoTodos.get(id)
+  if(!t||t.project_id!==projectId)throw Error('Todoが見つかりません。読み込み直してください。')
+  if(demoDeletedTodos.has(id))return
+  if(t.revision!==revision)throw Error('Todoが更新されています。読み込み直して確認してください。')
+  if(projectStore.getById(projectId)?.archived_at)throw Error('保管中の発電所のTodoは削除できません。')
+  demoDeletedTodos.add(id)
+  return
+ }
+ if(!supabase)throw Error('Todoの保存先に接続できません。')
+ const {data,error}=await supabase.rpc('project_todo_delete',{p_id:id,p_project:projectId,p_revision:revision})
+ if(error)throw error
+ if(data!==true)throw Error('削除結果を確認できません。')
 }

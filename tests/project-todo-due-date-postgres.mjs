@@ -54,5 +54,35 @@ try{
  await assert.rejects(db.transaction(async tx=>{await tx.exec('set local role anon');await tx.query('select project_todo_write_with_due_date($1,1,null,$2,false,null)',[id(4),'未ログイン'])}),/permission denied/);
  const backup=(await asUser(tx=>tx.query('select billing_runtime_backup() v'))).rows[0].v;assert.equal(backup.project_todos.find(t=>t.id===id(1)).due_date,'2026-11-01');
  assert.deepEqual(await snapshot(),before,'Deadline migration/writes never mutate billing, maintenance, customer, owner, prospect or contract data');
+ const deleteSql=readFileSync(new URL('../database/migrations/20261201015757_project_todo_delete.sql',import.meta.url),'utf8')
+ const beforeDeletionMigration=await rows('project_todos')
+ await db.exec(deleteSql)
+ assert.deepEqual((await rows('project_todos')).map(({deleted_at,...todo})=>{assert.equal(deleted_at,null);return todo}),beforeDeletionMigration)
+ assert.deepEqual(await snapshot(),before,'Delete migration never mutates other business tables')
+ const remove=(key,project,revision)=>asUser(async tx=>(await tx.query('select public.project_todo_delete($1,$2,$3) v',[key,project,revision])).rows[0].v)
+ const active=()=>asUser(async tx=>(await tx.query('select t.id from project_todos t join projects p on p.id=t.project_id where p.archived_at is null order by t.id')).rows.map(r=>r.id))
+ await assert.rejects(remove(id(2),1,created.revision),/更新されています/)
+ await assert.rejects(remove(id(2),2,2),/見つかりません/)
+ await assert.rejects(db.transaction(async tx=>{await tx.exec('set local role anon');await tx.query('select project_todo_delete($1,1,2)',[id(2)])}),/permission denied/)
+ await assert.rejects(asUser(tx=>tx.query('update project_todos set deleted_at=now() where id=$1',[id(2)])),/policy/)
+ await db.exec('update projects set archived_at=now() where id=1')
+ await assert.rejects(remove(id(2),1,2),/保管中/)
+ await db.exec('update projects set archived_at=null where id=1')
+ await db.exec(`insert into billing_runtime_control values('${other}',true);set test.actor='${other}'`)
+ await assert.rejects(remove(id(2),1,2),/見つかりません/)
+ await db.exec(`set test.actor='${actor}'`)
+ const beforeTodoDeletion=await snapshot()
+ assert.equal(await remove(id(2),1,2),true)
+ assert.equal(await remove(id(2),1,2),true,'A retry cannot delete a second row')
+ assert.deepEqual(await active(),[id(1)],'Dashboard-style join only sees active tasks')
+ assert.equal((await asUser(tx=>tx.query('select id from project_todos where project_id=1'))).rows.length,1)
+ await assert.rejects(dueWrite(id(2),null,'追加の再送','2026-12-01'),/見つかりません/,'Delayed create cannot restore a removed task')
+ const deleted=(await rows('project_todos')).find(row=>row.id===id(2))
+ assert.ok(deleted.deleted_at)
+ assert.equal(deleted.content,'追加の再送を編集')
+ const deletedBackup=(await asUser(tx=>tx.query('select billing_runtime_backup() v'))).rows[0].v
+ assert.equal(deletedBackup.project_todos.find(t=>t.id===id(2)).deleted_at,deleted.deleted_at)
+ assert.deepEqual(await snapshot(),beforeTodoDeletion,'Todo deletion never mutates the other business tables')
+ console.log('PASS: soft deletion, task/revision/access guards, archive protection, idempotent retry and backup preservation')
  console.log('PASS: additive deadline migration preserves existing rows, CAS and retry safety, due set/edit/clear, completion dates, old-client preservation, invalid-date rejection, unchanged operator/RLS isolation and backup coverage');
 }catch(e){console.error('FAIL:',e.message,e.detail??'');process.exitCode=1}finally{await db.close()}

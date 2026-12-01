@@ -36,3 +36,5 @@
  .project-todo-date { font-size:12px; }
  .project-detail-tabs .tab-btn { padding-inline:12px; }
 }
+.project-todo-actions .project-todo-delete { color:#b91c1c; }
+.project-todo-delete-content { white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto; }

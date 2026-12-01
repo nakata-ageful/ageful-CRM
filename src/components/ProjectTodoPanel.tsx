@@ -1,17 +1,19 @@
 import {FormError} from './FormError'
+import {Modal} from './Modal'
 import {useEffect,useRef,useState} from 'react'
-import {compareTodoDueDate,isTodoOverdue,todoTodayInJapan,definiteTodoRejection,loadProjectTodos,parseProjectTodo,saveProjectTodo,validateTodoChange,type ProjectTodo,type TodoChange} from '../lib/project-todos'
+import {compareTodoDueDate,isTodoOverdue,todoTodayInJapan,definiteTodoRejection,deleteProjectTodo,loadProjectTodos,parseProjectTodo,saveProjectTodo,validateTodoChange,type ProjectTodo,type TodoChange,type TodoDeletion} from '../lib/project-todos'
 import './ProjectTodoPanel.css'
 
 const errorText=(e:unknown)=>e instanceof Error?e.message:typeof e==='object'&&e&&'message'in e?String(e.message):'通信に失敗しました。'
 const day=(value:string)=>new Date(value).toLocaleDateString('ja-JP')
-export function ProjectTodoPanel({projectId,readOnly=false,initialCompleted=false,load=loadProjectTodos,save=saveProjectTodo}:{
- projectId:number;readOnly?:boolean;initialCompleted?:boolean;load?:(projectId:number)=>Promise<ProjectTodo[]>;save?:(change:TodoChange)=>Promise<ProjectTodo>
+export function ProjectTodoPanel({projectId,readOnly=false,initialCompleted=false,load=loadProjectTodos,save=saveProjectTodo,remove=deleteProjectTodo}:{
+ projectId:number;readOnly?:boolean;initialCompleted?:boolean;load?:(projectId:number)=>Promise<ProjectTodo[]>;save?:(change:TodoChange)=>Promise<ProjectTodo>;remove?:(change:TodoDeletion)=>Promise<void>
 }){
  const [items,setItems]=useState<ProjectTodo[]>([]),[ready,setReady]=useState(false),[busy,setBusy]=useState(false)
  const [content,setContent]=useState(''),[editing,setEditing]=useState<string|null>(null),[draft,setDraft]=useState('')
  const [dueDate,setDueDate]=useState(''),[draftDueDate,setDraftDueDate]=useState('')
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[pending,setPending]=useState<TodoChange|null>(null),[retry,setRetry]=useState(false)
+ const [deletion,setDeletion]=useState<ProjectTodo|null>(null),[deleteError,setDeleteError]=useState('')
  const [showCompleted,setShowCompleted]=useState(initialCompleted)
  const [today,setToday]=useState(todoTodayInJapan)
  const mounted=useRef(false),lock=useRef(false),readVersion=useRef(0)
@@ -54,7 +56,18 @@ export function ProjectTodoPanel({projectId,readOnly=false,initialCompleted=fals
   }catch(e){if(mounted.current){const rejected=definiteTodoRejection(e);setError(`${rejected?'保存できませんでした。':'保存できたか確認してください。'}${errorText(e)}`);setPending(rejected?null:change)}}
   finally{lock.current=false;if(mounted.current)setBusy(false)}
  }
- const disabled=readOnly||busy||!ready||!!pending
+ async function confirmDeletion(){
+  if(!deletion||readOnly||lock.current||!ready||pending||editing)return
+  lock.current=true;setBusy(true);setDeleteError('');setNotice('')
+  try{
+   await remove({id:deletion.id,projectId,revision:deletion.revision})
+   if(!mounted.current)return
+   setItems(previous=>previous.filter(t=>t.id!==deletion.id))
+   setDeletion(null);setNotice('Todoを削除しました。')
+  }catch(e){if(mounted.current)setDeleteError(errorText(e))}
+  finally{lock.current=false;if(mounted.current)setBusy(false)}
+ }
+ const disabled=readOnly||busy||!ready||!!pending||!!deletion
  function list(completed:boolean){
   const rows=items.filter(t=>t.is_completed===completed).sort((a,b)=>completed?(b.completed_at??'').localeCompare(a.completed_at??'')||a.id.localeCompare(b.id):compareTodoDueDate(a,b))
   return <section className="card project-todo-list"><div className="card-header-row"><h3 className="section-title">{completed?'完了':'未完了'}（{rows.length}件）</h3></div>
@@ -66,7 +79,8 @@ export function ProjectTodoPanel({projectId,readOnly=false,initialCompleted=fals
      <div className="project-todo-actions"><button type="submit" className="btn btn-main btn-sm" disabled={disabled||!draft.trim()}>保存</button><button type="button" className="btn btn-sub btn-sm" disabled={disabled} onClick={()=>{setEditing(null);setDraft('');setDraftDueDate('')}}>キャンセル</button></div>
     </form>:<span className={completed?'project-todo-done':''}>{t.content}</span>}</td><td className={`project-todo-date${isTodoOverdue(t,today)?' project-todo-overdue':''}`}>{t.due_date??'—'}{isTodoOverdue(t,today)&&<span className="project-todo-overdue-label">期限超過</span>}</td>{completed&&<td className="project-todo-date">{day(t.completed_at!)}</td>}<td>
      <div className="project-todo-actions"><button className="btn btn-sub btn-sm" type="button" disabled={disabled||!!editing} onClick={()=>void write({id:t.id,projectId,revision:t.revision,content:t.content,completed:!t.is_completed,dueDate:t.due_date??null})}>{completed?'未完了に戻す':'完了にする'}</button>
-     <button className="btn btn-sub btn-sm" type="button" disabled={disabled||!!editing} onClick={()=>{setEditing(t.id);setDraft(t.content);setDraftDueDate(t.due_date??'');setError('');setNotice('')}}>編集</button></div>
+     <button className="btn btn-sub btn-sm" type="button" disabled={disabled||!!editing} onClick={()=>{setEditing(t.id);setDraft(t.content);setDraftDueDate(t.due_date??'');setError('');setNotice('')}}>編集</button>
+     <button className="btn btn-sub btn-sm project-todo-delete" type="button" disabled={disabled||!!editing} onClick={()=>{setDeleteError('');setDeletion(t)}}>削除</button></div>
     </td></tr>)}
    </tbody></table></div>
   </section>
@@ -77,6 +91,15 @@ export function ProjectTodoPanel({projectId,readOnly=false,initialCompleted=fals
   {pending&&<div className="notice"><p>入力は残しています。再読み込みや別の追加をせず、まず「保存結果を再確認」を押してください。</p>{retry&&<button className="btn btn-sub" type="button" disabled={busy||readOnly} onClick={()=>void write(pending)}>同じ内容で再保存</button>}</div>}
   {!readOnly&&<form className="card project-todo-add" onSubmit={e=>{e.preventDefault();if(!disabled&&!editing)void write({id:crypto.randomUUID(),projectId,revision:null,content,completed:false,dueDate:dueDate||null})}}><label htmlFor={`todo-add-${projectId}`}>やることを追加</label><div><textarea id={`todo-add-${projectId}`} className="form-input" rows={2} maxLength={2000} required value={content} onChange={e=>setContent(e.target.value)} disabled={disabled||!!editing} placeholder="例：契約書を送る、所有者に連絡する"/><label className="project-todo-due-input">期日（任意）<input className="form-input" type="date" min="0001-01-01" max="9999-12-31" value={dueDate} onChange={e=>setDueDate(e.target.value)} disabled={disabled||!!editing}/></label><button className="btn btn-main" type="submit" disabled={disabled||!!editing||!content.trim()}>{busy?'保存中…':'追加する'}</button></div></form>}
   <div className="filter-tabs project-todo-filters" role="group" aria-label="Todoの表示を切り替え">{[false,true].map(done=><button type="button" key={String(done)} className={`filter-tab ${showCompleted===done?'active':''}`} aria-pressed={showCompleted===done} disabled={!ready||busy||!!editing||!!pending} onClick={()=>setShowCompleted(done)}>{done?'完了':'未完了'}{ready?`（${items.filter(t=>t.is_completed===done).length}件）`:''}</button>)}</div>
+  {deletion&&<Modal title="Todoを削除" width={420} closeDisabled={busy} onClose={()=>setDeletion(null)}><div className="standard-editor">
+   <p>このTodoを削除しますか？</p>
+   <p className="project-todo-delete-content">{deletion.content}</p>
+   <FormError message={deleteError}/>
+   <div className="editor-footer">
+    <button className="btn btn-sub" type="button" disabled={busy} onClick={()=>setDeletion(null)}>キャンセル</button>
+    <button className="btn btn-danger" type="button" disabled={busy||readOnly} onClick={()=>void confirmDeletion()}>{busy?'削除中…':'削除する'}</button>
+   </div>
+  </div></Modal>}
   {!ready?<div className="card loading-card" role="status">{error?'Todoを表示できません。「再読み込み」を押してください。':'Todoを読み込み中…'}</div>:list(showCompleted)}
  </div>
 }

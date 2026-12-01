@@ -11,7 +11,7 @@ const text=e=>typeof e?.type==='function'&&e.type.name==='FormError'?String(e.pr
 const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve()}
 function harness(props){const state=[],refs=[],effects=[];let pos=0,rpos=0,initial=true,cleanup
  const hooks={...React,useState(value){const n=pos++;if(!(n in state))state[n]=typeof value==='function'?value():value;return[state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef(value){const n=rpos++;return refs[n]??(refs[n]={current:value})},useEffect(fn){if(initial)effects.push(fn)}}
- const {ProjectTodoPanel}=moduleFor('src/components/ProjectTodoPanel.tsx',{'react':hooks,'../lib/project-todos':repo})
+ const {ProjectTodoPanel}=moduleFor('src/components/ProjectTodoPanel.tsx',{'react':hooks,'../lib/project-todos':repo,'./Modal':({children})=>children})
  const h={render(){pos=0;rpos=0;h.tree=ProjectTodoPanel(props);if(initial){initial=false;cleanup=effects.map(fn=>fn())}return h.tree},button(label){return nodes(h.tree,e=>e.type==='button'&&text(e)===label)[0]},area(){return nodes(h.tree,e=>e.type==='textarea')[0]},submit(){return nodes(h.tree,e=>e.type==='form')[0].props.onSubmit({preventDefault(){}})},unmount(){cleanup?.forEach(fn=>fn?.())}};h.render();return h
 }
 ;(async()=>{
@@ -54,6 +54,26 @@ function harness(props){const state=[],refs=[],effects=[];let pos=0,rpos=0,initi
  const readonly=harness({projectId:1,readOnly:true,load:async()=>structuredClone(store),save});await flush();readonly.render();assert.equal(readonly.button('追加する'),undefined);assert.equal(readonly.button('完了にする').props.disabled,true)
  const completed=harness({projectId:1,initialCompleted:true,load:async()=>[{...row(8),is_completed:true,completed_at:'2026-10-17T01:00:00Z'}],save});await flush();completed.render();assert.ok(completed.button('未完了に戻す'));assert.equal(completed.button('完了にする'),undefined)
 
+ // Both Todo filters use the same confirmation and retain the task after a failed delete.
+ let removals=0,deleteFailure=true
+ const visibleTodos=[row(10)]
+ const deletion=harness({projectId:1,load:async()=>structuredClone(visibleTodos),save,remove:async change=>{
+  removals++;same(change,{id:id(10),projectId:1,revision:1})
+  if(deleteFailure)throw Error('削除の通信エラー')
+  visibleTodos.length=0
+ }})
+ await flush();deletion.render()
+ deletion.button('削除').props.onClick();deletion.render()
+ assert.ok(deletion.button('削除する'));assert.equal(removals,0)
+ deletion.button('キャンセル').props.onClick();deletion.render()
+ assert.equal(removals,0);assert.ok(deletion.button('削除'))
+ deletion.button('削除').props.onClick();deletion.render()
+ deletion.button('削除する').props.onClick();await flush();deletion.render()
+ assert.equal(removals,1);assert.ok(text(deletion.tree).includes('削除の通信エラー'))
+ deleteFailure=false
+ deletion.button('削除する').props.onClick();deletion.button('削除する').props.onClick();await flush();deletion.render()
+ assert.equal(removals,2);assert.ok(text(deletion.tree).includes('Todoを削除しました。'));assert.ok(deletion.button('未完了（0件）'))
+ assert.equal(readonly.button('削除').props.disabled,true);assert.ok(completed.button('削除'))
  // The project list uses the exact same overdue rule as Dashboard; rendering never saves.
  const today=repo.todoTodayInJapan(),shift=d=>new Date(Date.parse(today+'T00:00:00Z')+d*86400000).toISOString().slice(0,10)
  const dueRows=[{...row(91),content:'昨日までの未完了',due_date:shift(-1)},{...row(92),content:'本日期日',due_date:today},{...row(93),content:'今後の期日',due_date:shift(1)},{...row(94),content:'期日なし',due_date:null},{...row(95),content:'過去の完了済み',due_date:shift(-1),is_completed:true,completed_at:today+'T00:00:00Z'}]

@@ -32,7 +32,7 @@ function activeMockProject(projectId: number) {
 
 // 発電所一覧の検索用テキストを生成する。
 // 基本情報・設備情報は projects テーブルの全カラム、契約情報は contracts 側の
-// 各項目（契約日・販売経路・備考など）と顧客名を連結して小文字化する。
+// 各項目（契約日・販売経路・保守や請求の備考など）と顧客名を連結して小文字化する。
 function buildProjectSearchText(
   projectSource: Record<string, unknown>,
   contract: Record<string, unknown> | null,
@@ -46,6 +46,8 @@ function buildProjectSearchText(
       contract.land_contract_date, contract.ownership_transfer_date,
       contract.sales_to_neosys, contract.neosys_to_referrer,
       contract.equipment_contract_notes, contract.land_contract_notes,
+      contract.maintenance_contract_notes, contract.maintenance_content_notes,
+      contract.subcontract_notes, contract.notes,
       contract.subcontractor, contract.maintenance_start_date,
     )
   }
@@ -225,7 +227,11 @@ export async function getProjects(): Promise<ProjectRow[]> {
   const client = db()
   const { data, error } = await client
     .from('projects')
-    .select('*, customers:customers!projects_customer_id_fkey(name, company_name, is_corporate), contracts(id, archived_at, subcontractor, maintenance_start_date, sale_contract_date, equipment_contract_date, land_contract_date, ownership_transfer_date, sales_to_neosys, neosys_to_referrer, equipment_contract_notes, land_contract_notes)')
+    .select(`*, customers:customers!projects_customer_id_fkey(name, company_name, is_corporate),
+      contracts(id, archived_at, subcontractor, maintenance_start_date, sale_contract_date,
+        equipment_contract_date, land_contract_date, ownership_transfer_date, sales_to_neosys,
+        neosys_to_referrer, equipment_contract_notes, land_contract_notes, maintenance_contract_notes,
+        maintenance_content_notes, subcontract_notes, notes)`)
     .is('archived_at', null)
     .order('created_at', { ascending: false })
     // TODO: 大規模データセットに対しては適切なページネーションを実装すべき

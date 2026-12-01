@@ -221,7 +221,8 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
         <input
           className="search-input"
           type="search"
-          placeholder="基本情報・設備情報・契約情報のあらゆる項目で検索..."
+          aria-label="発電所一覧を検索"
+          placeholder="発電所名・顧客名・住所・備考などで検索"
           value={search}
           onChange={e => setSearch(e.target.value)}
         />

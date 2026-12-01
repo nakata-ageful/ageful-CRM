@@ -7,7 +7,7 @@ import {Confirm} from '../components/Confirm'
 import {CustomerFields} from '../components/CustomerFields'
 import {createCustomer,updateCustomer,deleteCustomer} from '../lib/actions'
 import {useToast} from '../components/Toast'
-import {customerDisplayName,searchCustomers,sortCustomersByKana} from '../lib/customer-search'
+import {customerDisplayName,searchCustomerDirectory,sortCustomersByKana} from '../lib/customer-search'
 import {emptyCustomerInput,validateCustomerRegistration} from '../lib/customer-registration'
 
 type Props={customers:Customer[];onReload:()=>void;onViewDetail:(customerId:number)=>void}
@@ -17,8 +17,7 @@ export function Customers({customers,onReload,onViewDetail}:Props){
   const [search,setSearch]=useState(''),[modal,setModal]=useState<'create'|'edit'|null>(null)
   const [editTarget,setEditTarget]=useState<Customer|null>(null),[form,setForm]=useState<CustomerInput>(emptyCustomerInput)
   const [deleteTarget,setDeleteTarget]=useState<Customer|null>(null),[saving,setSaving]=useState(false),[error,setError]=useState('')
-  const matches=new Set(searchCustomers(customers,search).map(c=>c.id))
-  const filtered=sortCustomersByKana(customers.filter(c=>matches.has(c.id)||!!search.trim()&&[c.phone,c.email].some(v=>v?.normalize('NFKC').toLowerCase().includes(search.normalize('NFKC').toLowerCase().trim()))))
+  const filtered=sortCustomersByKana(searchCustomerDirectory(customers,search))
   function openCreate(){setForm({...emptyCustomerInput});setEditTarget(null);setModal('create');setError('')}
   function openEdit(c:Customer){
     setForm({name:c.name,name_kana:c.name_kana??'',company_name:c.company_name??'',company_name_kana:c.company_name_kana??'',is_corporate:c.is_corporate,email:c.email??'',phone:c.phone??'',postal_code:c.postal_code??'',address:c.address??'',notes:c.notes??''})
@@ -35,7 +34,7 @@ export function Customers({customers,onReload,onViewDetail}:Props){
   }
   async function handleDelete(){if(!deleteTarget||deleting)return;setDeleting(true);setDeleteError(null);try{await deleteCustomer(deleteTarget.id);setDeleteTarget(null);onReload();toast('顧客を削除しました')}catch(e){setDeleteError(e)}finally{setDeleting(false)}}
   return <>
-    <div className="toolbar"><input className="search-input" type="search" placeholder="顧客名・フリガナ・電話番号・メールで検索..." value={search} onChange={e=>setSearch(e.target.value)}/><button className="btn btn-main" onClick={openCreate}>＋ 新規顧客</button></div>
+    <div className="toolbar"><input className="search-input" type="search" aria-label="顧客一覧を検索" placeholder="顧客名・電話番号・住所・備考などで検索" value={search} onChange={e=>setSearch(e.target.value)}/><button className="btn btn-main" onClick={openCreate}>＋ 新規顧客</button></div>
     <div className="card customer-list"><div className="table-meta">{filtered.length} 件<span>顧客名のフリガナ順（未登録は末尾）</span></div>
       <table><thead><tr><th>顧客名</th><th>担当者名</th><th className="customer-phone">電話番号</th><th>メール</th><th>案件数</th><th>操作</th></tr></thead>
         <tbody>{!filtered.length&&<tr><td colSpan={6} className="empty-cell">該当する顧客がいません</td></tr>}

@@ -1,12 +1,12 @@
 // Synthetic local read adapter only. No DB, network, customer data, or writes.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript')
 const filename=path.resolve(__dirname,'../src/lib/data.ts'),source=fs.readFileSync(filename,'utf8')
-const active={id:124,customer_id:1,project_name:'合成・使用中',archived_at:null,created_at:'2026-10-15'}
+const active={id:124,customer_id:1,project_name:'合成・使用中',archived_at:null,created_at:'2026-10-15',summary_notes:'北側の入口',power_company_notes:'電力窓口'}
 const archived={...active,id:125,project_name:'合成・保管中',archived_at:'2026-10-15',canonical_project_id:124}
 const customer={id:1,name:'架空のお客様',company_name:null,project_count:2}
-const contracts=[{id:99,project_id:124,archived_at:'2026-10-15',subcontractor:'保管した委託先'},
+const contracts=[{id:99,project_id:124,archived_at:'2026-10-15',subcontractor:'保管した委託先',notes:'保管済み備考'},
  {id:101,project_id:125,archived_at:'2026-10-15'}, {id:100,project_id:125,archived_at:'2026-10-15'},
- {id:98,project_id:124,archived_at:null,subcontractor:'使用中の委託先'}]
+ {id:98,project_id:124,archived_at:null,subcontractor:'使用中の委託先',maintenance_contract_notes:'点検時連絡',maintenance_content_notes:'重点箇所',subcontract_notes:'委託の条件',notes:'請求先の指定'}]
 const year=new Date().getFullYear(),annual=[{id:1,contract_id:98,year,status:'未請求'},{id:2,contract_id:99,year,status:'未請求'},{id:3,contract_id:100,year,status:'未請求'}]
 const maintenance=[{id:1,project_id:124,status:'対応中'},{id:2,project_id:125,status:'対応中'}]
 const prospects=[{id:1,new_project_id:124},{id:2,new_project_id:125},{id:3,ownership_project_id:125},{id:4,converted_customer_id:1}]
@@ -48,6 +48,7 @@ function load(hosted){const m={exports:{}};vm.runInNewContext(ts.transpileModule
   if(name==='./supabase')return {hasSupabaseEnv:hosted,billingRuntimePreview:false,supabase:{from:query}}
   if(name==='./mock-store')return stores
   if(name==='./annual-record-status-storage')return {annualRecordFromStorage:r=>r}
+  if(name==='./customer-search')return {customerDisplayName:c=>c.company_name||c.name}
   throw Error('Unexpected import '+name)
  },
  });return m.exports}
@@ -58,6 +59,8 @@ const ids=rows=>Array.from(rows,r=>r.id)
   const dash=await api.getDashboard();assert.equal(dash.totalProjects,1);assert.equal(dash.activeMaintenanceCount,1);assert.equal(dash.pendingBillingCount,1)
   assert.equal((await api.getCustomers())[0].project_count,1)
   const projects=await api.getProjects();assert.deepEqual(ids(projects),[124]);assert.equal(projects[0].subcontractor,'使用中の委託先')
+  for(const note of ['北側の入口','電力窓口','点検時連絡','重点箇所','委託の条件','請求先の指定'])assert.ok(projects[0].search_text.includes(note),note)
+  assert.ok(!projects[0].search_text.includes('保管済み備考'))
   const c=await api.getCustomerDetail(1);assert.equal(c.customer.project_count,1);assert.deepEqual(ids(c.projects),[124]);assert.equal(c.projects[0].subcontractor,'使用中の委託先')
   assert.equal(await api.getProjectIdByCustomerId(1),124)
   const detail=await api.getProjectDetail(124);assert.equal(detail.contract.id,98)
@@ -70,6 +73,8 @@ const ids=rows=>Array.from(rows,r=>r.id)
  }
  // Query-level parent exclusion and inner joins are required; JS contract filtering alone is insufficient for counts.
  assert.ok(calls.some(c=>c.table==='projects'&&c.filters.some(f=>f[0]==='is'&&f[1]==='archived_at')))
+ const projectListing=calls.find(c=>c.table==='projects'&&c.select.includes('projects_customer_id_fkey')&&c.select.includes('sale_contract_date'))
+ for(const column of ['maintenance_contract_notes','maintenance_content_notes','subcontract_notes','notes'])assert.ok(projectListing.select.split(/[\s,()]+/).includes(column),column)
  for(const table of ['maintenance_responses','periodic_maintenance'])assert.ok(calls.some(c=>c.table===table&&c.select.includes('projects!inner')&&c.filters.some(f=>f[1]==='projects.archived_at')))
  const count=calls.find(c=>c.table==='annual_records'&&c.select.includes('contracts!inner'))
  assert.ok(count.filters.some(f=>f[1]==='contracts.archived_at'));assert.ok(count.filters.some(f=>f[1]==='contracts.projects.archived_at'))

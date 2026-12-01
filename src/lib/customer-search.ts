@@ -1,3 +1,5 @@
+import type { Customer } from '../types'
+
 export type CustomerChoice = {id:number;name:string;is_corporate?:boolean;company_name?:string|null;name_kana?:string|null;company_name_kana?:string|null}
 
 function normalize(value:string):string {
@@ -7,9 +9,24 @@ export function customerChoiceLabel(customer:CustomerChoice):string {
   const company=customer.is_corporate!==false?customer.company_name?.trim():''
   return `${company?`${company}（${customer.name}）`:customerDisplayName(customer)} ／ 顧客ID ${customer.id}`
 }
-export function searchCustomers(customers:readonly CustomerChoice[],query:string):CustomerChoice[] {
+export function searchCustomers<T extends CustomerChoice>(
+  customers:readonly T[],
+  query:string,
+  extraFields?: (customer:T)=>readonly (string|null|undefined)[],
+):T[] {
   const tokens=query.normalize('NFKC').trim().split(/\s+/).map(normalize).filter(Boolean)
-  return customers.filter(c=>tokens.every(token=>normalize([c.name,c.company_name??'',c.name_kana??'',c.company_name_kana??''].join(' ')).includes(token)||String(c.id)===token))
+  if (!tokens.length) return [...customers]
+  return customers.filter(customer=>{
+    const names=normalize([customer.name,customer.company_name,customer.name_kana,customer.company_name_kana].join(' '))
+    const otherFields=extraFields?.(customer).map(value=>normalize(value??''))??[]
+    return tokens.every(token=>names.includes(token)||String(customer.id)===token||otherFields.some(value=>value.includes(token)))
+  })
+}
+
+export function searchCustomerDirectory(customers:readonly Customer[],query:string):Customer[] {
+  return searchCustomers(customers,query,customer=>[
+    customer.phone,customer.email,customer.postal_code,customer.address,customer.notes,
+  ])
 }
 
 type SortableCustomer=CustomerChoice&{is_corporate:boolean}

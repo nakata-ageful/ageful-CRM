@@ -128,7 +128,7 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
   const effectiveSortKey: SortKey = (sortKey === 'project_no_asc' && !hasProjectNo) ? 'created_desc' : sortKey
   const [modal, setModal] = useState(false)
   const [customerMode, setCustomerMode] = useState<CustomerMode>('existing')
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number>(customers[0]?.id ?? 0)
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number>(customers.find(c => !c.archived_at)?.id ?? 0)
   const [customerForm, setCustomerForm] = useState<CustomerInput>(emptyCustomerForm)
   const [newCustomerType, setNewCustomerType] = useState<'' | 'individual' | 'corporate'>('')
   const [projectForm, setProjectForm] = useState<Omit<ProjectInput, 'customer_id'>>(emptyProjectForm)
@@ -176,7 +176,7 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
 
   function openCreate() {
     setCustomerMode('existing')
-    setSelectedCustomerId(customers[0]?.id ?? 0)
+    setSelectedCustomerId(customers.find(c => !c.archived_at)?.id ?? 0)
     setCustomerForm(emptyCustomerForm)
     setNewCustomerType('')
     setProjectForm(emptyProjectForm)

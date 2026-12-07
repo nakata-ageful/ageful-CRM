@@ -116,12 +116,6 @@ export async function updateCustomer(id: number, input: CustomerInput): Promise<
   return updated
 }
 
-export async function deleteCustomer(id: number): Promise<void> {
-  if (!hasSupabaseEnv) { customerStore.delete(id); return }
-  const { error } = await db().from('customers').delete().eq('id', id)
-  if (error) throw error
-}
-
 // ── Project CRUD ──────────────────────────────────────────
 
 export type ProjectInput = {

@@ -7,7 +7,7 @@ export function CustomerPicker({label,value,customers,onChange,disabled=false,em
   disabled?:boolean;emptyLabel?:string;allowClear?:boolean
 }){
   const id=useId(),[query,setQuery]=useState(''),[open,setOpen]=useState(false),[active,setActive]=useState(-1)
-  const selected=customers.find(c=>String(c.id)===value),matches=searchCustomers(customers,query)
+  const selected=customers.find(c=>String(c.id)===value),matches=searchCustomers(customers.filter(c=>!c.archived_at),query)
   const choose=(customer:CustomerChoice)=>{if(disabled)return;onChange(String(customer.id));setQuery('');setActive(-1);setOpen(false)}
   return <div className="customer-picker" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null)){setOpen(false);setActive(-1)}}}>
     <label className="customer-picker-label" htmlFor={id}>{label}</label>

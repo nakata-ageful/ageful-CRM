@@ -35,11 +35,16 @@ for(const s of ['種別','会社名','会社名フリガナ','担当者名','担
 assert.ok(text.indexOf('会社名フリガナ')<text.indexOf('担当者名'))
 assert.ok(text.indexOf('担当者フリガナ')<text.indexOf('電話番号'))
 let selected=[]
-const {Customers}=load('src/views/Customers.tsx',{'../lib/actions':{},'../components/Toast':{useToast:()=>()=>{}}})
-const rendered=renderToStaticMarkup(React.createElement(Customers,{customers,onReload(){},onViewDetail:id=>selected.push(id)}))
+const {Customers}=load('src/views/Customers.tsx',{'../lib/actions':{},'../components/Toast':{useToast:()=>()=>{}},'../lib/archive-review':{}})
+const rendered=renderToStaticMarkup(React.createElement(Customers,{customers:[...customers,{id:11,name:'保管済みの合成顧客',archived_at:'2026-12-07'}],onReload(){},onViewDetail:id=>selected.push(id)}))
 assert.ok(rendered.includes('<th>顧客名</th>'));assert.ok(!rendered.includes('<th>種別</th>'));assert.ok(!rendered.includes('<th>会社名</th>'))
 assert.equal((rendered.match(/class="clickable-row"/g)||[]).length,7,'Do not group different customer IDs by contact name or 未定')
 assert.ok(rendered.includes('customer-phone'));assert.ok(rendered.includes('株式会社青空')&&rendered.includes('株式会社風'))
+assert.ok(rendered.includes('保管済みの顧客'));assert.ok(!rendered.includes('保管済みの合成顧客'))
+const {ArchiveReviewDetails}=load('src/components/ArchiveReviewDetails.tsx')
+const summaryMarkup=renderToStaticMarkup(React.createElement(ArchiveReviewDetails,{details:{billing:{count:1,items:['合成の請求・入金記録']}}}))
+assert.match(summaryMarkup,/<details><summary>請求・入金 1件<\/summary>/)
+assert.match(summaryMarkup,/<li>合成の請求・入金記録<\/li>/)
 // Execute the actual CRUD functions with a recording DB stub. Omitted kana must be preserved.
 const source=ts.createSourceFile('actions.ts',fs.readFileSync(path.join(root,'src/lib/actions.ts'),'utf8'),ts.ScriptTarget.Latest,true)
 const functions=source.statements.filter(n=>ts.isFunctionDeclaration(n)&&['createCustomer','updateCustomer'].includes(n.name?.text)).map(n=>n.getText(source)).join('\n')

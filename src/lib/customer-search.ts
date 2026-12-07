@@ -1,6 +1,6 @@
 import type { Customer } from '../types'
 
-export type CustomerChoice = {id:number;name:string;is_corporate?:boolean;company_name?:string|null;name_kana?:string|null;company_name_kana?:string|null}
+export type CustomerChoice = {id:number;name:string;is_corporate?:boolean;company_name?:string|null;name_kana?:string|null;company_name_kana?:string|null;archived_at?:string|null}
 
 function normalize(value:string):string {
   return value.normalize('NFKC').toLocaleLowerCase('ja').replace(/[\u30a1-\u30f6]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).replace(/\s+/g,'')

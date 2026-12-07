@@ -44,6 +44,7 @@ const emptyProject: Omit<ProjectInput, 'customer_id'> = {
 export function CustomerDetailView({ detail, onBack, onReload, onViewProject, billingHistory }: Props) {
   const toast = useToast()
   const { customer, projects, attachments } = detail
+  const archived = Boolean(customer.archived_at)
   const activeProjects=projects.filter(p=>!p.archived_at)
 
   const [editModal, setEditModal] = useState(false)
@@ -144,11 +145,12 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
     <>
       <button className="back-btn" onClick={onBack}>← 顧客一覧に戻る</button>
       <FormError message={actionError}/>
+      {archived && <p className="notice" role="status">保管済みの顧客です。顧客情報や添付ファイルを確認できます。</p>}
 
       <div className="card">
         <div className="card-header-row">
           <h3 className="section-title" style={{ margin: 0 }}>顧客情報</h3>
-          <button className="btn btn-sub btn-sm" onClick={() => { setEditForm({
+          {!archived && <button className="btn btn-sub btn-sm" onClick={() => { setEditForm({
             name: customer.name,
             name_kana: customer.name_kana ?? '',
             company_name: customer.company_name ?? '',
@@ -161,7 +163,7 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
             notes: customer.notes ?? '',
           }); setError(''); setEditModal(true) }}>
             編集
-          </button>
+          </button>}
         </div>
         {customer.is_corporate ? (
           <div className="info-grid customer-info-grid">
@@ -193,9 +195,9 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
       <div className="card">
         <div className="card-header-row">
           <h3 className="section-title" style={{ margin: 0 }}>案件一覧（{activeProjects.length} 件）</h3>
-          <button className="btn btn-main btn-sm" onClick={() => { setProjectForm(emptyProject); setError(''); setProjectModal(true) }}>
+          {!archived && <button className="btn btn-main btn-sm" onClick={() => { setProjectForm(emptyProject); setError(''); setProjectModal(true) }}>
             ＋ 案件を追加
-          </button>
+          </button>}
         </div>
         {activeProjects.length === 0 ? (
           <p className="empty-cell">案件がありません</p>
@@ -229,9 +231,9 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
           <h3 className="section-title" style={{ margin: 0 }}>
             添付ファイル（{attachments.length} 件）
           </h3>
-          <button className="btn btn-main btn-sm" onClick={() => { setUploadFile(null); setUploadDesc(''); setUploadErr(''); setUploadModal(true) }}>
+          {!archived && <button className="btn btn-main btn-sm" onClick={() => { setUploadFile(null); setUploadDesc(''); setUploadErr(''); setUploadModal(true) }}>
             ＋ ファイルを追加
-          </button>
+          </button>}
         </div>
 
         {attachments.length === 0 ? (
@@ -252,9 +254,9 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
                   <a href={a.file_url} target="_blank" rel="noopener noreferrer" className="btn btn-sub btn-sm">
                     開く
                   </a>
-                  <button className="btn-icon" title="削除" onClick={() => handleDeleteAttachment(a.id, a.file_url)}>
+                  {!archived && <button className="btn-icon" title="削除" onClick={() => handleDeleteAttachment(a.id, a.file_url)}>
                     🗑
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))}
@@ -263,7 +265,7 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
       </div>
 
       {/* 顧客編集モーダル */}
-      {editModal && (
+      {!archived && editModal && (
         <Modal title="顧客情報を編集" width={840} closeDisabled={saving} onClose={() => setEditModal(false)}>
           <FormError message={error}/>
           <fieldset disabled={saving} className="customer-fields-fieldset"><CustomerFields value={editForm} onChange={patch=>setEditForm(f=>({...f,...patch}))}/></fieldset>
@@ -275,7 +277,7 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
       )}
 
       {/* 案件追加モーダル */}
-      {projectModal && (
+      {!archived && projectModal && (
         <Modal title="案件を追加" onClose={() => setProjectModal(false)}>
           <FormError message={error}/>
           <div className="form-grid">
@@ -312,7 +314,7 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
       )}
 
       {/* ファイルアップロードモーダル */}
-      {uploadModal && (
+      {!archived && uploadModal && (
         <Modal title="ファイルを追加" onClose={() => setUploadModal(false)}>
           <FormError message={uploadErr}/>
 

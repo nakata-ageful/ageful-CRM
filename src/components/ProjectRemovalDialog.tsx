@@ -2,6 +2,8 @@ import { useRef, useState } from 'react'
 import type { ProjectRow } from '../types'
 import { errorDetail } from '../lib/form-error'
 import { confirmProjectRemoval, reviewProjectRemoval, type ProjectRemovalReview } from '../lib/project-removal'
+import { getProjectArchiveDetails, type ArchiveDetails } from '../lib/archive-review'
+import { ArchiveReviewDetails } from './ArchiveReviewDetails'
 import { FormError } from './FormError'
 import { Modal } from './Modal'
 
@@ -18,7 +20,7 @@ type Props = {
 
 export function ProjectRemovalDialog({ project, projects, onClose, onArchived }: Props) {
   const [selectedKeepId, setSelectedKeepId] = useState('')
-  const [confirmation, setConfirmation] = useState<{ review: ProjectRemovalReview; key: string } | null>(null)
+  const [confirmation, setConfirmation] = useState<{ review: ProjectRemovalReview; details: ArchiveDetails; key: string } | null>(null)
   const [agreed, setAgreed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -42,7 +44,11 @@ export function ProjectRemovalDialog({ project, projects, onClose, onArchived }:
     setBusy(true)
     setError('')
     try {
-      setConfirmation({ review: await reviewProjectRemoval(project.id, keepId), key: crypto.randomUUID() })
+      const [review, details] = await Promise.all([
+        reviewProjectRemoval(project.id, keepId),
+        getProjectArchiveDetails(project.id),
+      ])
+      setConfirmation({ review, details, key: crypto.randomUUID() })
     } catch (error) {
       setError(errorDetail(error) || '保管内容を確認できませんでした。')
     } finally {
@@ -84,18 +90,8 @@ export function ProjectRemovalDialog({ project, projects, onClose, onArchived }:
         </select>
       </label>}
       {candidates.length === 0 && <p>対応する発電所が一覧にないため、重複として保管できません。</p>}
-      {review && <>
-        <table>
-          <caption>一覧から外す発電所の記録</caption>
-          <tbody>
-            <tr><th scope="row">所有者変更</th><td>{review.counts.ownership}件{review.counts.lastTransferDate && `（直近の変更日 ${review.counts.lastTransferDate}）`}</td></tr>
-            <tr><th scope="row">履歴の確認内容の訂正</th><td>{review.counts.noteCorrections}件</td></tr>
-            <tr><th scope="row">契約／請求・入金</th><td>{review.counts.contracts}件 ／ {review.counts.billing}件</td></tr>
-            <tr><th scope="row">請求先の紐付け</th><td>{review.counts.recipientPlans}件</td></tr>
-            <tr><th scope="row">保守対応・定期保守／管理履歴</th><td>{review.counts.maintenance}件 ／ {review.counts.management}件</td></tr>
-            <tr><th scope="row">Todo／見込み管理</th><td>{review.counts.todos}件 ／ {review.counts.prospects}件</td></tr>
-          </tbody>
-        </table>
+      {review && confirmation && <>
+        <ArchiveReviewDetails details={confirmation.details}/>
         {review.blockers.length > 0
           ? <p role="status">一覧から外せません。確認が必要な項目は「{review.blockers.join('、')}」です。</p>
           : <>

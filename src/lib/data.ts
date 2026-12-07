@@ -67,7 +67,7 @@ export async function getDashboard(): Promise<DashboardStats> {
     const activeContractIds = new Set(contractStore.getAll().filter(c => !c.archived_at && activeMockProject(c.project_id)).map(c => c.id))
     const allRecords = annualRecordStore.getAll().filter(r => activeContractIds.has(r.contract_id))
     return {
-      totalCustomers: customerStore.getAll().length,
+      totalCustomers: customerStore.getAll().filter(c => !c.archived_at).length,
       totalProjects: projectStore.getAll().filter(p => !p.archived_at).length,
       activeMaintenanceCount: all.filter(m => m.status === '対応中').length,
       pendingBillingCount: allRecords.filter(r => r.year === currentYear && r.status !== '入金済').length,
@@ -76,7 +76,7 @@ export async function getDashboard(): Promise<DashboardStats> {
   const client = db()
   const currentYear = new Date().getFullYear()
   const [cust, proj, maint, billing] = await Promise.all([
-    client.from('customers').select('id', { count: 'exact', head: true }),
+    client.from('customers').select('id', { count: 'exact', head: true }).is('archived_at', null),
     client.from('projects').select('id', { count: 'exact', head: true }).is('archived_at', null),
     client.from('maintenance_responses').select('id, projects!inner(id)', { count: 'exact', head: true }).is('projects.archived_at', null).eq('status', '対応中'),
     client.from('annual_records').select('id, contracts!inner(id, projects!inner(id))', { count: 'exact', head: true }).is('contracts.archived_at', null).is('contracts.projects.archived_at', null).eq('year', currentYear).neq('status', '入金済'),

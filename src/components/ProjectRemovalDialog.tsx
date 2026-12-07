@@ -7,6 +7,7 @@ import { Modal } from './Modal'
 
 const projectName = (project: ProjectRow) => project.plant_name || project.project_name
 const projectLabel = (project: ProjectRow) => `${projectName(project)} ／ ${project.customer_name} ／ ID ${project.id}`
+const normalize = (value: string) => value.normalize('NFKC').replace(/\s/g, '').toLowerCase()
 
 type Props = {
   project: ProjectRow
@@ -16,17 +17,24 @@ type Props = {
 }
 
 export function ProjectRemovalDialog({ project, projects, onClose, onArchived }: Props) {
-  const [keepId, setKeepId] = useState('')
+  const [selectedKeepId, setSelectedKeepId] = useState('')
   const [confirmation, setConfirmation] = useState<{ review: ProjectRemovalReview; key: string } | null>(null)
   const [agreed, setAgreed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const inFlight = useRef(false)
-  const candidates = projects.filter(candidate => candidate.id !== project.id).sort((a, b) =>
-    Number(projectName(b) === projectName(project)) - Number(projectName(a) === projectName(project))
-    || projectName(a).localeCompare(projectName(b), 'ja'),
+  const targetName = normalize(projectName(project))
+  const sameName = (candidate: ProjectRow) => normalize(projectName(candidate)) === targetName
+  const candidates = projects.filter(candidate => candidate.id !== project.id && !candidate.archived_at).sort((a, b) =>
+    Number(sameName(b)) - Number(sameName(a)) || projectName(a).localeCompare(projectName(b), 'ja'),
   )
-  const review = confirmation?.review
+  const matches = candidates.filter(sameName)
+  const targetAddress = normalize(project.site_address ?? '')
+  const matchAddress = normalize(matches[0]?.site_address ?? '')
+  const automatic = matches.length === 1 && (!targetAddress || !matchAddress || targetAddress === matchAddress)
+    ? matches[0] : undefined
+  const keepId = automatic?.id ?? candidates.find(candidate => String(candidate.id) === selectedKeepId)?.id
+  const review = confirmation?.review.keepId === keepId ? confirmation?.review : undefined
 
   async function checkHistory() {
     if (!keepId || inFlight.current) return
@@ -34,7 +42,7 @@ export function ProjectRemovalDialog({ project, projects, onClose, onArchived }:
     setBusy(true)
     setError('')
     try {
-      setConfirmation({ review: await reviewProjectRemoval(project.id, Number(keepId)), key: crypto.randomUUID() })
+      setConfirmation({ review: await reviewProjectRemoval(project.id, keepId), key: crypto.randomUUID() })
     } catch (error) {
       setError(errorDetail(error) || '保管内容を確認できませんでした。')
     } finally {
@@ -44,7 +52,7 @@ export function ProjectRemovalDialog({ project, projects, onClose, onArchived }:
   }
 
   async function archive() {
-    if (!confirmation || !agreed || confirmation.review.blockers.length || inFlight.current) return
+    if (!confirmation || !review || !agreed || review.blockers.length || inFlight.current) return
     inFlight.current = true
     setBusy(true)
     setError('')
@@ -63,10 +71,10 @@ export function ProjectRemovalDialog({ project, projects, onClose, onArchived }:
     <div className="standard-editor">
       <FormError message={error}/>
       <p><strong>一覧から外す発電所</strong><br/>{projectLabel(project)}</p>
-      <label>
-        <strong>一覧に残す発電所</strong>
-        <select className="form-select" value={keepId} disabled={busy} onChange={event => {
-          setKeepId(event.target.value)
+      {!automatic && candidates.length > 0 && <label>
+        <strong>保管後に参照する発電所</strong>
+        <select className="form-select" value={selectedKeepId} disabled={busy} onChange={event => {
+          setSelectedKeepId(event.target.value)
           setConfirmation(null)
           setAgreed(false)
           setError('')
@@ -74,7 +82,8 @@ export function ProjectRemovalDialog({ project, projects, onClose, onArchived }:
           <option value="">発電所を選択</option>
           {candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{projectLabel(candidate)}</option>)}
         </select>
-      </label>
+      </label>}
+      {candidates.length === 0 && <p>対応する発電所が一覧にないため、重複として保管できません。</p>}
       {review && <>
         <table>
           <caption>一覧から外す発電所の記録</caption>

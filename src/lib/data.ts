@@ -191,13 +191,15 @@ export async function getCustomerDetail(customerId: number): Promise<CustomerDet
 
 // ── Projects ──────────────────────────────────────────────
 
-export async function getProjects(): Promise<ProjectRow[]> {
+export async function getProjects(archivedOnly = false): Promise<ProjectRow[]> {
   if (!hasSupabaseEnv) {
-    return projectStore.getAll().filter(p => !p.archived_at).map(p => {
+    return projectStore.getAll().filter(p => Boolean(p.archived_at) === archivedOnly).map(p => {
       const c = (p.customer_id==null?null:customerStore.getById(p.customer_id))
       const contract = mockContracts(p.id)[0]
       return {
         id: p.id,
+        archived_at: p.archived_at,
+        canonical_project_id: p.canonical_project_id,
         customer_id: p.customer_id,
         project_no: p.project_no,
         project_name: p.project_name,
@@ -225,14 +227,14 @@ export async function getProjects(): Promise<ProjectRow[]> {
   }
   // Supabase stub
   const client = db()
-  const { data, error } = await client
+  const query = client
     .from('projects')
     .select(`*, customers:customers!projects_customer_id_fkey(name, company_name, is_corporate),
       contracts(id, archived_at, subcontractor, maintenance_start_date, sale_contract_date,
         equipment_contract_date, land_contract_date, ownership_transfer_date, sales_to_neosys,
         neosys_to_referrer, equipment_contract_notes, land_contract_notes, maintenance_contract_notes,
         maintenance_content_notes, subcontract_notes, notes)`)
-    .is('archived_at', null)
+  const { data, error } = await (archivedOnly ? query.not('archived_at', 'is', null) : query.is('archived_at', null))
     .order('created_at', { ascending: false })
     // TODO: 大規模データセットに対しては適切なページネーションを実装すべき
     .limit(1000)
@@ -246,6 +248,8 @@ export async function getProjects(): Promise<ProjectRow[]> {
     const { customers: _c, contracts: _ct, ...projOnly } = row
     return {
       id: row.id as number,
+      archived_at: row.archived_at as string | null,
+      canonical_project_id: row.canonical_project_id as number | null,
       customer_id: row.customer_id as number,
       project_no: row.project_no as string | null,
       project_name: row.project_name as string,

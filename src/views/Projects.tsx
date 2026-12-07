@@ -6,7 +6,9 @@ import type { ProjectInput } from '../lib/actions'
 import { dateInputRange } from '../lib/utils'
 import { Modal } from '../components/Modal'
 import { CustomerPicker } from '../components/CustomerPicker'
-import { createCustomer, createProject, deleteProject } from '../lib/actions'
+import { createCustomer, createProject } from '../lib/actions'
+import { getProjects } from '../lib/data'
+import { ProjectRemovalDialog } from '../components/ProjectRemovalDialog'
 import { useToast } from '../components/Toast'
 import { projectMatchesSearch } from '../lib/project-search'
 import { validateCustomerRegistration } from '../lib/customer-registration'
@@ -132,7 +134,10 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
   const [projectForm, setProjectForm] = useState<Omit<ProjectInput, 'customer_id'>>(emptyProjectForm)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [actionError,setActionError]=useState<unknown>(null)
+  const [removalTarget, setRemovalTarget] = useState<ProjectRow | null>(null)
+  const [archiveList, setArchiveList] = useState<ProjectRow[] | null>(null)
+  const [archiveLoading, setArchiveLoading] = useState(false)
+  const [archiveError, setArchiveError] = useState('')
 
   const filtered = activeProjects.filter(p => projectMatchesSearch(p, search))
 
@@ -214,9 +219,22 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
       setProjectForm(f => ({ ...f, [key]: e.target.value }))
   }
 
+  async function openArchivedProjects() {
+    if (archiveLoading) return
+    setArchiveList([])
+    setArchiveError('')
+    setArchiveLoading(true)
+    try {
+      setArchiveList(await getProjects(true))
+    } catch (error) {
+      setArchiveError(errorDetail(error) || '保管済みの発電所を読み込めませんでした。')
+    } finally {
+      setArchiveLoading(false)
+    }
+  }
+
   return (
     <>
-      <FormError message={actionError}/>
       <div className="toolbar">
         <input
           className="search-input"
@@ -235,6 +253,7 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
         >
           {sortOptions.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
         </select>
+        <button className="btn btn-sub" onClick={() => void openArchivedProjects()}>保管済みの発電所</button>
         <button className="btn btn-main" onClick={openCreate}>＋ 新規案件登録</button>
       </div>
 
@@ -269,11 +288,10 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
                   <button
                     className="btn-icon"
                     title="削除"
-                    onClick={async (e) => {
+                    aria-label={`${p.plant_name || p.project_name}（${customer}）の削除を確認`}
+                    onClick={(e) => {
                       e.stopPropagation()
-                      if (!confirm(`「${p.project_name}」を削除しますか？\n関連する契約・請求データも削除されます。`)) return
-                      setActionError(null)
-                      try{await deleteProject(p.id);onReload();toast('案件を削除しました')}catch(e){setActionError(e)}
+                      setRemovalTarget(p)
                     }}
                   >🗑</button>
                 </td>
@@ -284,6 +302,29 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
         </table>
       </div>
 
+      {removalTarget && <ProjectRemovalDialog
+        project={removalTarget}
+        projects={activeProjects}
+        onClose={() => setRemovalTarget(null)}
+        onArchived={() => {
+          setRemovalTarget(null)
+          onReload()
+          toast('履歴を保管し、発電所を一覧から外しました')
+        }}
+      />}
+      {archiveList && <Modal title="保管済みの発電所" width={680} closeDisabled={archiveLoading} onClose={() => setArchiveList(null)}>
+        <FormError message={archiveError}/>
+        {archiveLoading && <p role="status">読み込み中…</p>}
+        {!archiveLoading && !archiveError && archiveList.length === 0 && <p>保管済みの発電所はありません。</p>}
+        {archiveList.length > 0 && <table>
+          <thead><tr><th scope="col">発電所名</th><th scope="col">保管時の顧客</th><th scope="col">保管日</th></tr></thead>
+          <tbody>{archiveList.map(item => <tr key={item.id}>
+            <td><button type="button" className="link-btn" onClick={() => { setArchiveList(null); onViewDetail(item.id) }}>{item.plant_name || item.project_name}</button></td>
+            <td>{item.customer_name}</td>
+            <td>{item.archived_at?.slice(0, 10)}</td>
+          </tr>)}</tbody>
+        </table>}
+      </Modal>}
       {modal && (
         <Modal title="新規案件登録" onClose={() => setModal(false)} width={680}>
           <FormError message={error}/>

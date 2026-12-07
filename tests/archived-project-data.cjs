@@ -31,12 +31,12 @@ function query(table){
  const q={
  select(value,options){call.select=value;count=!!options?.count;return q},
  eq(key,value){call.filters.push(['eq',key,value]);return q},neq(key,value){call.filters.push(['neq',key,value]);return q},
- is(key,value){call.filters.push(['is',key,value]);return q},in(key,value){call.filters.push(['in',key,value]);return q},
+ is(key,value){call.filters.push(['is',key,value]);return q},not(key,op,value){assert.equal(op,'is');call.filters.push(['not-is',key,value]);return q},in(key,value){call.filters.push(['in',key,value]);return q},
  order(key,options){order=[key,options.ascending];return q},limit(n){max=n;return q},single(){one=true;return q},maybeSingle(){one=true;return q},
  then(resolve,reject){try{
   let data=tables[table].map(r=>enrich(table,r)).filter(row=>call.filters.every(([op,key,value])=>{
    const actual=key.split('.').reduce((v,k)=>v?.[k],row)
-   return op==='is'?actual==null:op==='eq'?actual===value:op==='neq'?actual!==value:value.includes(actual)
+   return op==='is'?actual==null:op==='not-is'?actual!=null:op==='eq'?actual===value:op==='neq'?actual!==value:value.includes(actual)
   }))
   if(order)data.sort((a,b)=>(a[order[0]]>b[order[0]]?1:a[order[0]]<b[order[0]]?-1:0)*(order[1]?1:-1))
   const total=data.length;data=data.slice(0,max);return Promise.resolve(resolve({data:one?data[0]??null:data,error:null,count:count?total:null}))
@@ -61,6 +61,7 @@ const ids=rows=>Array.from(rows,r=>r.id)
   const projects=await api.getProjects();assert.deepEqual(ids(projects),[124]);assert.equal(projects[0].subcontractor,'使用中の委託先')
   for(const note of ['北側の入口','電力窓口','点検時連絡','重点箇所','委託の条件','請求先の指定'])assert.ok(projects[0].search_text.includes(note),note)
   assert.ok(!projects[0].search_text.includes('保管済み備考'))
+  const archivedProjects=await api.getProjects(true);assert.deepEqual(ids(archivedProjects),[125]);assert.equal(archivedProjects[0].canonical_project_id,124)
   const c=await api.getCustomerDetail(1);assert.equal(c.customer.project_count,1);assert.deepEqual(ids(c.projects),[124]);assert.equal(c.projects[0].subcontractor,'使用中の委託先')
   assert.equal(await api.getProjectIdByCustomerId(1),124)
   const detail=await api.getProjectDetail(124);assert.equal(detail.contract.id,98)

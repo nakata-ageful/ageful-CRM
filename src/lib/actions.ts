@@ -279,15 +279,6 @@ export async function updateProject(id: number, input: Omit<ProjectInput, 'custo
   return updated
 }
 
-export async function deleteProject(id: number): Promise<void> {
-  if (!hasSupabaseEnv) {
-    if (projectStore.getById(id)?.archived_at) throw Error('保管中の発電所は削除できません')
-    projectStore.delete(id); return
-  }
-  const { error } = await db().from('projects').delete().eq('id', id)
-  if (error) throw error
-}
-
 // ── Maintenance Response CRUD ─────────────────────────────
 
 async function generateResponseNo(): Promise<string> {

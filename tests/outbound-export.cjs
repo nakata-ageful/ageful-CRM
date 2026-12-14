@@ -1,0 +1,119 @@
+// Synthetic-only regression test including the actual download handlers. No database or browser.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const ts = require('typescript')
+const React = require('react')
+const root = path.resolve(__dirname, '..')
+const cache = new Map()
+const denied = () => { throw Error('Unexpected action or database access') }
+const sentinel = 'FAKE_UNSELECTED'
+const example = {
+  version: 2, exported_at: '2026-12-13T16:00:00.123456+00:00',
+  projects: [{ id: 123, grid_id: 'AA00123D24', customer_id: 789, internal: sentinel, project_name: '架空', notes: sentinel }],
+  contracts: [{ project_id: 123, plan_weeding: '年2回', private_field: sentinel }],
+  customers: [{ id: 789, name: sentinel }], prospects: [], annual_records: [], maintenance_responses: [], periodic_maintenance: [],
+  project_management_events: [], billing_units: [{ private: sentinel }], unknown_future_table: [sentinel], backup_scope: sentinel,
+}
+const before = JSON.stringify(example)
+let format, selection, join, blob, slot
+const mocks = {
+  react: { ...React, useRef: () => ({ current: null }), useState: initial => {
+    const value = typeof initial === 'function' ? initial() : initial
+    const index = slot++
+    return [index === 8 ? format : index === 9 ? selection : index === 12 ? join : value, () => {}]
+  } },
+  'react/jsx-runtime': require('react/jsx-runtime'),
+  '../lib/actions': { exportAllData: async () => example },
+  '../components/Toast': { useToast: () => () => {} },
+  '../lib/supabase': { hasSupabaseEnv: true },
+  '../lib/billing-runtime': { billingRuntimeEnabled: true },
+  '../lib/restore-safety': { RESTORE_DISABLED_MESSAGE: '復元停止' },
+  '../lib/billing-unit-csv': {}, '../lib/billing-unit-storage': {},
+}
+function load(file) {
+  if (cache.has(file)) return cache.get(file)
+  const exports = {}
+  cache.set(file, exports)
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText
+  vm.runInNewContext(code, { exports, Date, Blob, alert: msg => assert.fail(msg),
+    URL: { createObjectURL: b => { blob = b; return 'blob:test' }, revokeObjectURL: () => {} },
+    document: { createElement: () => ({ click() {} }) },
+    require: spec => {
+      if (Object.hasOwn(mocks, spec)) return mocks[spec]
+      if (!spec.startsWith('.')) denied()
+      return load(path.resolve(path.dirname(file), spec + '.ts'))
+    },
+  })
+  return exports
+}
+const { crmExclusions, selectedJson } = load(path.join(root, 'src/lib/outbound-export.ts'))
+const { EXPORT_FIELD_DEFS } = load(path.join(root, 'src/lib/export-fields.ts'))
+const { CsvImport } = load(path.join(root, 'src/views/CsvImport.tsx'))
+const snapshot = (patch = {}) => JSON.parse(JSON.stringify(crmExclusions({ ...example, ...patch })))
+assert.deepEqual(snapshot(), {
+  schema: 'ageful.crm-exclusions.v1', exportedAt: '2026-12-13T16:00:00.123Z',
+  records: [{ crmProjectId: '123', equipmentId: 'AA00123D24', crmSalesStatus: 'contracted_weeding' }],
+})
+const project = example.projects[0], contract = example.contracts[0]
+const archived_at = '2026-08-03T12:00:00.000Z'
+const event = { id: 1, project_id: 123, scope: 'all', action: 'end', effective_date: '2026-12-13', reason: sentinel }
+const status = patch => snapshot(patch).records[0].crmSalesStatus
+assert.equal(snapshot({ projects: [project, { id: 124, archived_at }] }).records.length, 1)
+assert.equal(status({ contracts: [{ ...contract, archived_at }, { project_id: 123 }] }), 'existing_customer')
+assert.equal(status({ contracts: [{ project_id: 123, maintenance_contract_date: '2026-01-01' }] }), 'contracted_other')
+assert.equal(status({ contracts: [{ ...contract, maintenance_start_date: '2027-01-01' }] }), 'review')
+assert.equal(status({ contracts: [contract, contract] }), 'review')
+assert.equal(status({ projects: [{ id: 123, customer_pending: true }], contracts: [{ project_id: 123 }] }), 'in_discussion')
+assert.equal(status({ projects: [{ ...project, owner_unconfirmed_on: '2026-01-01' }] }), 'review')
+assert.equal(status({ project_management_events: [event] }), 'ended')
+assert.equal(status({ project_management_events: [{ ...event, scope: 'maintenance' }] }), 'review')
+assert.equal(status({ project_management_events: [{ ...event, effective_date: '2026-12-14' }] }), 'contracted_weeding')
+assert.equal(status({ project_management_events: [event, { ...event, id: 2, action: 'resume', effective_date: '2026-12-14' }] }), 'contracted_weeding')
+assert.equal(snapshot({ projects: [{ ...project, grid_id: ' ＡＡ００１２３ｄ２４ ' }] }).records[0].equipmentId, 'AA00123D24')
+assert.equal(snapshot({ projects: [{ ...project, grid_id: sentinel }] }).records[0].equipmentId, null)
+assert.equal(snapshot({ projects: [{ ...project, grid_id: null }] }).records[0].equipmentId, null)
+assert.throws(() => snapshot({ projects: [project, project] }))
+assert.throws(() => snapshot({ projects: [{ ...project, id: 0 }] }))
+assert.throws(() => snapshot({ projects: [{ ...project, archived_at }] }))
+assert.throws(() => snapshot({ project_management_events: undefined }))
+assert.throws(() => snapshot({ contracts: [{ project_id: 999 }] }))
+const all = Object.fromEntries(EXPORT_FIELD_DEFS.map(t => [t.key, Object.fromEntries(t.fields.map(f => [f.key, true]))]))
+const visible = selectedJson(example, all)
+assert.equal(visible.projects[0].internal, undefined)
+assert.equal(visible.contracts[0].private_field, undefined)
+assert.equal(visible.projects[0].notes, sentinel)
+assert.equal(visible.billing_units, undefined)
+assert.equal(visible.unknown_future_table, undefined)
+
+function buttons(node) {
+  if (Array.isArray(node)) return node.flatMap(buttons)
+  if (!node?.props) return []
+  return [...(node.type === 'button' ? [node] : []), ...buttons(node.props.children)]
+}
+async function download(label, kind = 'json', joined = false) {
+  blob = null; slot = 0; format = kind; join = joined
+  selection = { projects: { grid_id: true, internal: true }, contracts: { plan_weeding: true } }
+  const button = buttons(CsvImport({ onReload: denied })).find(b => String(b.props.children).includes(label))
+  assert.ok(button && !button.props.disabled)
+  await button.props.onClick()
+  assert.ok(blob, label)
+  return blob.text()
+}
+;(async () => {
+  const label = '選択した項目をエクスポート'
+  assert.deepEqual(JSON.parse(await download(label)), {
+    version: 2, exported_at: example.exported_at, projects: [{ grid_id: 'AA00123D24' }], contracts: [{ plan_weeding: '年2回' }],
+  })
+  for (const joined of [true, false]) {
+    const csv = await download(label, 'csv', joined)
+    assert.ok(csv.includes('AA00123D24') && csv.includes('年2回') && !csv.includes(sentinel))
+  }
+  assert.deepEqual(JSON.parse(await download('営業除外用JSON')), snapshot())
+  assert.deepEqual(JSON.parse(await download('全アプリデータを保存')), example)
+  assert.equal(JSON.stringify(example), before)
+  console.log('PASS: selective JSON, CSV and joined CSV, full backup, CRM exclusions, archives, pending, end and resume')
+})().catch(e => { console.error(e); process.exitCode = 1 })

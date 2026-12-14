@@ -1,3 +1,4 @@
+import { crmExclusions, selectedJson } from '../lib/outbound-export'
 import {customerDisplayName} from '../lib/customer-search'
 import { useRef, useState } from 'react'
 import type { CsvImportRow, BillingImportRow } from '../types'
@@ -796,7 +797,6 @@ export function CsvImport({ onReload }: Props) {
   // CSV出力時、顧客・発電所・契約を「発電所ごと1行」に結合するか
   const [csvJoin, setCsvJoin] = useState(false)
 
-  const isFullSelection = EXPORT_FIELD_DEFS.every(t => t.fields.every(f => fieldSel[t.key]?.[f.key]))
   const hasAnySelection = EXPORT_FIELD_DEFS.some(t => t.fields.some(f => fieldSel[t.key]?.[f.key]))
 
   function setTableAll(tableKey: string, v: boolean) {
@@ -883,6 +883,21 @@ export function CsvImport({ onReload }: Props) {
     }
   }
 
+  async function handleSalesExport() {
+    setExporting(true)
+    try {
+      const file = crmExclusions(await exportAllData())
+      const missing = file.records.filter(r => !r.equipmentId).length
+      downloadBlob(new Blob([JSON.stringify(file)], { type: 'application/json' }),
+        `ageful_crm_exclusions_${file.exportedAt.replace(/[:.]/g, '-')}.json`)
+      toast(`営業除外用の発電所${file.records.length}件を出力しました。設備IDの確認が必要なものは${missing}件です。`)
+    } catch (e) {
+      alert(`営業除外用の出力に失敗しました。${String(e)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   async function handleFullRuntimeBackup() {
     setExporting(true)
     try {
@@ -925,17 +940,8 @@ export function CsvImport({ onReload }: Props) {
         const combined = sections.join('\n\n')
         downloadBlob(new Blob(['\uFEFF' + combined], { type: 'text/csv;charset=utf-8' }), `ageful_export_${date}.csv`)
       } else {
-        // JSON: 選択した種別・項目だけを含める（形は ExportData 互換）
-        for (const t of EXPORT_FIELD_DEFS) {
-          const keys = t.fields.filter(f => fieldSel[t.key]?.[f.key]).map(f => f.key)
-          const rows = tables[t.key] ?? []
-          if (keys.length === 0) tables[t.key] = []
-          else if (keys.length < t.fields.length) {
-            tables[t.key] = rows.map(r => Object.fromEntries(keys.filter(k => k in r).map(k => [k, r[k]])))
-          }
-        }
-        const json = JSON.stringify(data, null, 2)
-        downloadBlob(new Blob([json], { type: 'application/json' }), `ageful_backup${isFullSelection ? '' : '_partial'}_${date}.json`)
+        const json = JSON.stringify(selectedJson(data, fieldSel), null, 2)
+        downloadBlob(new Blob([json], { type: 'application/json' }), `ageful_selected_${date}.json`)
       }
     } catch (e) {
       alert(`エクスポートに失敗しました: ${String(e)}`)
@@ -1005,6 +1011,19 @@ export function CsvImport({ onReload }: Props) {
         </div>
       </div>
 
+      {billingRuntimeEnabled && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>ハガキの営業除外</h3>
+          <p style={{ margin: '0 0 10px', fontSize: 13 }}>
+            保管済みを除く全発電所の発電所ID・設備ID・営業状況を出力します。顧客名・住所・請求情報は含みません。
+            ハガキアプリでこのファイルを取り込み、設備IDがない発電所は個別に確認してください。
+          </p>
+          <button type="button" className="btn btn-main" disabled={exporting} onClick={handleSalesExport}>
+            営業除外用JSONをダウンロード
+          </button>
+        </div>
+      )}
+
       {/* データ移行セクション */}
       <div className="card" style={{ marginBottom: 16 }}>
         <div style={{ fontWeight: 600, marginBottom: 8, fontSize: 14 }}>📦 データ移行（エクスポート / 復元）</div>
@@ -1035,7 +1054,7 @@ export function CsvImport({ onReload }: Props) {
         <div style={{ display: 'flex', gap: 16, marginBottom: 10, fontSize: 13 }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
             <input type="radio" checked={exportFormat === 'json'} onChange={() => setExportFormat('json')} />
-            JSON（アプリデータ保全用）
+            JSON（選択項目のみ）
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
             <input type="radio" checked={exportFormat === 'csv'} onChange={() => setExportFormat('csv')} />
@@ -1103,13 +1122,13 @@ export function CsvImport({ onReload }: Props) {
 
         <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 10 }}>
           {exportFormat === 'json'
-            ? '※ 保全用は全項目を選んでください。対象はアプリの7種類のデータです。DBの構造・権限・添付ファイル本体は含みません。編集中の一貫性は保証されないため、重要なバックアップは編集を止めて取得し、別環境で復元を確認してください。'
-            : '※ CSVはExcelでの確認用です。これだけではDBを元通りに復元できません。全項目のJSONとDB側のバックアップも別途保管してください。'}
+            ? '選択した項目と出力日時・形式の版だけを保存します。全項目を選んでも新しい請求・所有者変更の履歴は含みません。'
+            : '※ CSVはExcelでの確認用です。これだけではDBを元通りに復元できません。復元用のバックアップは別途保管してください。'}
         </div>
 
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button className="btn btn-main" onClick={handleExport} disabled={exporting || !hasAnySelection}>
-            {exporting ? '⏳ エクスポート中...' : isFullSelection && exportFormat === 'json' ? '⬇ 全データをエクスポート' : '⬇ 選択した項目をエクスポート'}
+            {exporting ? '⏳ エクスポート中...' : '⬇ 選択した項目をエクスポート'}
           </button>
           <button className="btn btn-sub" onClick={() => restoreFileRef.current?.click()} disabled={hasSupabaseEnv} title={hasSupabaseEnv ? RESTORE_DISABLED_MESSAGE : undefined}>
             {hasSupabaseEnv ? '復元は現在停止中' : '⬆ バックアップから復元'}

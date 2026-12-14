@@ -1,5 +1,6 @@
 import { hasSupabaseEnv, supabase, billingRuntimeEnabled } from './supabase'
 import { basicNotesPayload } from './project-basic-notes'
+import { prefectureFromAddress, sitePrefecture } from './site-prefecture'
 import { readBackupTables, checkBackupRelations } from './backup-reader'
 import {
   customerStore, projectStore, contractStore, annualRecordStore,
@@ -181,7 +182,7 @@ function projectPayload(input: Omit<ProjectInput, 'customer_id'>): Omit<Project,
     project_name: input.project_name,
     plant_name: input.plant_name || null,
     site_postal_code: input.site_postal_code || null,
-    site_prefecture: input.site_prefecture || null,
+    site_prefecture: sitePrefecture(input.site_prefecture, input.site_address),
     site_address: input.site_address || null,
     latitude: toFloat(input.latitude),
     longitude: toFloat(input.longitude),
@@ -645,7 +646,7 @@ export async function bulkImportProjects(
         project_name: row.project_name || '（案件名未設定）',
         plant_name: row.plant_name || null,
         site_postal_code: row.site_postal_code?.replace(/[〒　\s]/g, '') || null,
-        site_prefecture: row.site_address ? row.site_address.match(/^(.{2,3}[都道府県])/)?.[1] ?? null : null,
+        site_prefecture: prefectureFromAddress(row.site_address),
         site_address: row.site_address || null,
         latitude: toFloat(row.latitude),
         longitude: toFloat(row.longitude),

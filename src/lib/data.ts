@@ -11,6 +11,7 @@ import type {
   Prospect, PeriodicMaintenance,
 } from '../types'
 import { annualRecordFromStorage } from './annual-record-status-storage'
+import { sitePrefecture } from './site-prefecture'
 
 function db() {
   if (!supabase) throw new Error('Supabase not configured')
@@ -134,7 +135,7 @@ export async function getCustomerDetail(customerId: number): Promise<CustomerDet
         project_no: p.project_no,
         project_name: p.project_name,
         plant_name: p.plant_name,
-        site_prefecture: p.site_prefecture,
+        site_prefecture: sitePrefecture(p.site_prefecture, p.site_address),
         site_address: p.site_address,
         fit_period: p.fit_period,
         handover_date: p.handover_date,
@@ -168,7 +169,7 @@ export async function getCustomerDetail(customerId: number): Promise<CustomerDet
       project_no: row.project_no as string | null,
       project_name: row.project_name as string,
       plant_name: row.plant_name as string | null,
-      site_prefecture: row.site_prefecture as string | null,
+      site_prefecture: sitePrefecture(row.site_prefecture as string | null, row.site_address as string | null),
       site_address: row.site_address as string | null,
       fit_period: row.fit_period as number | null,
       handover_date: row.handover_date as string | null,
@@ -204,7 +205,7 @@ export async function getProjects(archivedOnly = false): Promise<ProjectRow[]> {
         project_no: p.project_no,
         project_name: p.project_name,
         plant_name: p.plant_name,
-        site_prefecture: p.site_prefecture,
+        site_prefecture: sitePrefecture(p.site_prefecture, p.site_address),
         site_address: p.site_address,
         fit_period: p.fit_period,
         handover_date: p.handover_date,
@@ -254,7 +255,7 @@ export async function getProjects(archivedOnly = false): Promise<ProjectRow[]> {
       project_no: row.project_no as string | null,
       project_name: row.project_name as string,
       plant_name: row.plant_name as string | null,
-      site_prefecture: row.site_prefecture as string | null,
+      site_prefecture: sitePrefecture(row.site_prefecture as string | null, row.site_address as string | null),
       site_address: row.site_address as string | null,
       fit_period: row.fit_period as number | null,
       handover_date: row.handover_date as string | null,

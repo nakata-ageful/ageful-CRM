@@ -6,6 +6,7 @@ import type { ProjectInput } from '../lib/actions'
 import { Modal } from '../components/Modal'
 import { createProject, updateCustomer, uploadAttachment, deleteAttachment } from '../lib/actions'
 import { fmtDate, dateInputRange } from '../lib/utils'
+import { changeSiteAddress } from '../lib/site-prefecture'
 import { useToast } from '../components/Toast'
 import { BillingHistorySection, type BillingHistoryData } from '../components/BillingHistorySection'
 import {CustomerFields} from '../components/CustomerFields'
@@ -295,7 +296,10 @@ export function CustomerDetailView({ detail, onBack, onReload, onViewProject, bi
             </label>
             <label className="form-label" style={{ gridColumn: '1/-1' }}>
               設置住所
-              <input className="form-input" value={projectForm.site_address} onChange={e => setProjectForm(f => ({ ...f, site_address: e.target.value }))} />
+              <input className="form-input" value={projectForm.site_address} onChange={e => {
+                const address = e.target.value
+                setProjectForm(f => changeSiteAddress(f, address))
+              }} />
             </label>
             <label className="form-label">
               FIT（円）

@@ -1,7 +1,7 @@
 // Synthetic local read adapter only. No DB, network, customer data, or writes.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript')
 const filename=path.resolve(__dirname,'../src/lib/data.ts'),source=fs.readFileSync(filename,'utf8')
-const active={id:124,customer_id:1,project_name:'合成・使用中',archived_at:null,created_at:'2026-10-15',summary_notes:'北側の入口',power_company_notes:'電力窓口'}
+const active={id:124,customer_id:1,project_name:'合成・使用中',archived_at:null,created_at:'2026-10-15',summary_notes:'北側の入口',power_company_notes:'電力窓口',site_address:'三重県架空市',site_prefecture:null}
 const archived={...active,id:125,project_name:'合成・保管中',archived_at:'2026-10-15',canonical_project_id:124}
 const customer={id:1,name:'架空のお客様',company_name:null,project_count:2}
 const contracts=[{id:99,project_id:124,archived_at:'2026-10-15',subcontractor:'保管した委託先',notes:'保管済み備考'},
@@ -49,6 +49,7 @@ function load(hosted){const m={exports:{}};vm.runInNewContext(ts.transpileModule
   if(name==='./mock-store')return stores
   if(name==='./annual-record-status-storage')return {annualRecordFromStorage:r=>r}
   if(name==='./customer-search')return {customerDisplayName:c=>c.company_name||c.name}
+  if(name==='./site-prefecture'){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/lib/site-prefecture.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:m.exports});return m.exports}
   throw Error('Unexpected import '+name)
  },
  });return m.exports}
@@ -59,10 +60,12 @@ const ids=rows=>Array.from(rows,r=>r.id)
   const dash=await api.getDashboard();assert.equal(dash.totalProjects,1);assert.equal(dash.activeMaintenanceCount,1);assert.equal(dash.pendingBillingCount,1)
   assert.equal((await api.getCustomers())[0].project_count,1)
   const projects=await api.getProjects();assert.deepEqual(ids(projects),[124]);assert.equal(projects[0].subcontractor,'使用中の委託先')
+  assert.equal(projects[0].site_prefecture,'三重県')
   for(const note of ['北側の入口','電力窓口','点検時連絡','重点箇所','委託の条件','請求先の指定'])assert.ok(projects[0].search_text.includes(note),note)
   assert.ok(!projects[0].search_text.includes('保管済み備考'))
   const archivedProjects=await api.getProjects(true);assert.deepEqual(ids(archivedProjects),[125]);assert.equal(archivedProjects[0].canonical_project_id,124)
   const c=await api.getCustomerDetail(1);assert.equal(c.customer.project_count,1);assert.deepEqual(ids(c.projects),[124]);assert.equal(c.projects[0].subcontractor,'使用中の委託先')
+  assert.equal(c.projects[0].site_prefecture,'三重県')
   assert.equal(await api.getProjectIdByCustomerId(1),124)
   const detail=await api.getProjectDetail(124);assert.equal(detail.contract.id,98)
   const old=await api.getProjectDetail(125);assert.equal(old.project.archived_at,'2026-10-15');assert.equal(old.contract.id,100);assert.equal(old.maintenanceResponses.length,1)

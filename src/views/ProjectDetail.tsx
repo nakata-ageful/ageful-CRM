@@ -14,6 +14,7 @@ import type {TransferBillingChoice,TransferBillingUnit} from '../lib/ownership-b
 import { getBillingDetail } from '../lib/data'
 import { hasSupabaseEnv } from '../lib/supabase'
 import { BASIC_NOTE_KEYS } from '../lib/project-basic-notes'
+import { changeSiteAddress, sitePrefecture } from '../lib/site-prefecture'
 import { contractSectionPatch } from '../lib/contract-section-patch'
 import {maintenanceMemoPayload,maintenanceMemoReady} from '../lib/maintenance-period-memo'
 import {MaintenancePeriodMemoField} from '../components/MaintenancePeriodMemoField'
@@ -37,11 +38,6 @@ function fmtPostalCode(v: string): string {
   return digits.slice(0, 3) + '-' + digits.slice(3)
 }
 
-/** 住所文字列から都道府県を抽出 */
-function extractPrefecture(address: string): string {
-  const m = address.match(/^(北海道|東京都|(?:京都|大阪)府|.{2,3}県)/)
-  return m ? m[1] : ''
-}
 
 /** フォーム用: 文字列数値をカンマ区切りに。空文字・非数値はそのまま返す */
 function fmtFormNum(v: string | number | null | undefined): string {
@@ -271,7 +267,7 @@ export function ProjectDetailView({ detail, onBack, onReload, onViewCustomer, on
     project_name: project.project_name,
     plant_name: project.plant_name ?? '',
     site_postal_code: project.site_postal_code ?? '',
-    site_prefecture: project.site_prefecture ?? '',
+    site_prefecture: sitePrefecture(project.site_prefecture, project.site_address) ?? '',
     site_address: project.site_address ?? '',
     latitude: project.latitude != null ? String(project.latitude) : '',
     longitude: project.longitude != null ? String(project.longitude) : '',
@@ -598,7 +594,7 @@ export function ProjectDetailView({ detail, onBack, onReload, onViewCustomer, on
       project_name: project.project_name,
       plant_name: project.plant_name || project.project_name,
       site_postal_code: project.site_postal_code ?? '',
-      site_prefecture: project.site_prefecture ?? '',
+      site_prefecture: sitePrefecture(project.site_prefecture, project.site_address) ?? '',
       site_address: project.site_address ?? '',
       latitude: project.latitude != null ? String(project.latitude) : '',
       longitude: project.longitude != null ? String(project.longitude) : '',
@@ -859,7 +855,7 @@ export function ProjectDetailView({ detail, onBack, onReload, onViewCustomer, on
               <div className="info-field"><span>案件番号</span><b>{project.project_no ?? '-'}</b></div>
               <div className="info-field"><span>発電所名</span><b>{project.plant_name || project.project_name || '-'}</b></div>
               <div className="info-field"><span>郵便番号</span><b>{project.site_postal_code ? `〒${project.site_postal_code}` : '-'}</b></div>
-              <div className="info-field"><span>都道府県</span><b>{project.site_prefecture ?? '-'}</b></div>
+              <div className="info-field"><span>都道府県</span><b>{sitePrefecture(project.site_prefecture, project.site_address) ?? '-'}</b></div>
               <div className="info-field" style={{ gridColumn: '1/-1' }}><span>住所</span><b>{project.site_address ?? '-'}</b></div>
               <div className="info-field"><span>座標</span><b>{project.google_coordinates ?? '-'}</b></div>
               <div className="info-field" style={{ gridColumn: '1/-1' }}><span>備考</span><b style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{project.summary_notes || '-'}</b></div>
@@ -1737,9 +1733,8 @@ export function ProjectDetailView({ detail, onBack, onReload, onViewCustomer, on
             <label className="form-label" style={{ gridColumn: '1/-1' }}>
               設置住所
               <input className="form-input" value={projForm.site_address} onChange={e => {
-                const addr = e.target.value
-                const pref = extractPrefecture(addr)
-                setProjForm(f => ({ ...f, site_address: addr, ...(pref ? { site_prefecture: pref } : {}) }))
+                const address = e.target.value
+                setProjForm(f => changeSiteAddress(f, address))
               }} />
             </label>
             <label className="form-label">
@@ -1907,9 +1902,8 @@ export function ProjectDetailView({ detail, onBack, onReload, onViewCustomer, on
                 <label className="form-label" style={{ gridColumn: '1/-1' }}>
                   住所
                   <input className="form-input" value={projForm.site_address} onChange={e => {
-                    const addr = e.target.value
-                    const pref = extractPrefecture(addr)
-                    setProjForm(f => ({ ...f, site_address: addr, ...(pref ? { site_prefecture: pref } : {}) }))
+                    const address = e.target.value
+                    setProjForm(f => changeSiteAddress(f, address))
                   }} />
                 </label>
                 <label className="form-label" style={{ gridColumn: '1/-1' }}>

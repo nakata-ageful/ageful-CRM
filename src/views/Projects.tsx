@@ -11,6 +11,7 @@ import { getProjects } from '../lib/data'
 import { ProjectRemovalDialog } from '../components/ProjectRemovalDialog'
 import { useToast } from '../components/Toast'
 import { projectMatchesSearch } from '../lib/project-search'
+import { changeSiteAddress } from '../lib/site-prefecture'
 import { validateCustomerRegistration } from '../lib/customer-registration'
 
 type Props = {
@@ -396,7 +397,10 @@ export function Projects({ projects, customers, onReload, onViewDetail }: Props)
             </label>
             <label className="form-label" style={{ gridColumn: '1/-1' }}>
               設置住所
-              <input className="form-input" value={projectForm.site_address} onChange={pf('site_address')} />
+              <input className="form-input" value={projectForm.site_address} onChange={e => {
+                const address = e.target.value
+                setProjectForm(f => changeSiteAddress(f, address))
+              }} />
             </label>
           </div>
 

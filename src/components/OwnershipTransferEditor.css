@@ -9,7 +9,7 @@
 .ownership-workflow-panel .customer-picker { margin:0; }
 .ownership-workflow-customer-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .ownership-workflow-panel .ownership-workflow-memo textarea { min-height:64px; }
-.modal-box:has(> .modal-body > .ownership-workflow-panel) { max-height:calc(100dvh - 32px); }
+.modal-box:has(> .modal-body > .ownership-workflow-panel) { max-height:100%; }
 .modal-box:has(> .modal-body > .ownership-workflow-panel) > .modal-header { padding:14px 24px; }
 .modal-body:has(> .ownership-workflow-panel) { padding:16px 24px; }
 @media(max-width:760px) { .ownership-workflow-options { grid-template-columns:minmax(0,1fr); } }

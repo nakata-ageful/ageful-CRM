@@ -61,9 +61,22 @@ try{
   await db.exec('rollback')
   for(const prospectId of oldIds)await workflow('cancel',{prospectId,prospect:await one('prospects',prospectId)})
   for(const table of ['projects','contracts','billing_units'])assert.deepEqual(await rows(table),prior[table])
+  const pending=[]
+  for(const projectId of [1,2]){
+    const response=await workflow('start',{projectId,project:await one('projects',projectId),customerId:null})
+    pending.push(response.rows[0].value.prospectId)
+  }
   const beforeMigration=await snap()
+  assert.equal(beforeMigration.prospects.filter(p=>p.ownership_state==='open').length,2)
   await db.exec(migration)
   assert.deepEqual(await snap(),beforeMigration)
+  await db.exec(read('drafts/20261214_rollback_one_open_transfer.sql'))
+  assert.deepEqual(await snap(),beforeMigration)
+  await db.exec(migration)
+  assert.deepEqual(await snap(),beforeMigration)
+  for(const [i,prospectId] of pending.entries()){
+    await workflow('cancel',{projectId:i+1,project:await one('projects',i+1),prospectId,prospect:await one('prospects',prospectId)})
+  }
   await assert.rejects(workflow('start',{customerId:1}),/現在と別/)
   const concurrent=await Promise.allSettled([workflow('start',{customerId:3}),workflow('start',{customerId:null})])
   assert.equal(concurrent.filter(result=>result.status==='fulfilled').length,1)

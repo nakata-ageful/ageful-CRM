@@ -283,13 +283,14 @@ export function ProspectDetailView({
   onBack,
   onViewCustomer,
   onViewProject,
-  ownerName,onViewExistingProject,customers=[],onOwnershipAction,onOwnershipComplete,onCreateCustomer,onReloadCustomers,
+  transferMemo,ownerName,onViewExistingProject,customers=[],onOwnershipAction,onOwnershipComplete,onCreateCustomer,onReloadCustomers,
   pendingCustomerInput,onPendingCustomerChange,onLoadOwnershipProject,onSetNewCustomer,
 }: {
   prospect: Prospect
   onBack: () => void
   onViewCustomer: (customerId: number) => void
   onViewProject: (customerId: number) => void
+  transferMemo?:React.ReactNode
   ownerName?:string
   onViewExistingProject?:(projectId:number)=>void
   customers?:readonly Customer[]
@@ -377,6 +378,10 @@ export function ProspectDetailView({
             }}>不成立として取り下げる</button>
           </>}
         </div>
+        {transferMemo&&<section style={{marginTop:12}}>
+          <strong>引継ぎの備考（他の購入候補など）</strong>
+          {transferMemo}
+        </section>}
         {candidateOpen&&candidateProject&&onOwnershipAction&&onCreateCustomer&&onReloadCustomers&&<Modal title="引継ぎ先を設定" width={760} closeDisabled={candidateBusy} onClose={()=>setCandidateOpen(false)}>
           <OwnershipWorkflowPanel candidateOnly project={candidateProject} customers={customers}
             onBusyChange={setCandidateBusy} onCreateCustomer={onCreateCustomer} onReloadCustomers={onReloadCustomers}

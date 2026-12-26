@@ -34,10 +34,11 @@ export async function saveBillingRuntime<T>(request:Record<string,unknown>|null,
   const id=Number(v.projectId??input?.project.id),p=projectStore.getById(id)
   if(!p)throw Error('練習用の発電所がありません')
   const before=structuredClone(p),pr=v.prospectId?prospectStore.getById(Number(v.prospectId)):null
+  let prospectId=pr?.id??null
   const candidate=v.customerId?customerStore.getById(Number(v.customerId)):null
   if(action==='start'){
     if(prospectStore.getAll().some(pr=>pr.ownership_project_id===id&&pr.ownership_state==='open'))throw Error('この発電所の引継ぎ見込みが登録済みです')
-    prospectStore.create({customer_name:candidate?.name??'引継ぎ先未定',customer_name_kana:candidate?.name_kana??null,project_name:p.plant_name||p.project_name,ownership_project_id:id,candidate_customer_id:candidate?.id??null,ownership_state:'open',converted_customer_id:null,converted_at:null,loan_company:null,equipment:null,land_cost:null,loan_amount:null,apply_status:'未',contract_status:'未',apply_tasks:{},contract_tasks:{},apply_sub_tasks:{},contract_sub_tasks:{},apply_memo:null,contract_memo:null,site_address:null,panel_kw:null,sales_company:null,referrer:null,lead_date:null,apply_submit_date:null,apply_result_date:null,sale_contract_date:null,land_contract_date:null,loan_apply_date:null,handover_date:null})
+    prospectId=prospectStore.create({customer_name:candidate?.name??'引継ぎ先未定',customer_name_kana:candidate?.name_kana??null,project_name:p.plant_name||p.project_name,ownership_project_id:id,candidate_customer_id:candidate?.id??null,ownership_state:'open',converted_customer_id:null,converted_at:null,loan_company:null,equipment:null,land_cost:null,loan_amount:null,apply_status:'未',contract_status:'未',apply_tasks:{},contract_tasks:{},apply_sub_tasks:{},contract_sub_tasks:{},apply_memo:null,contract_memo:null,site_address:null,panel_kw:null,sales_company:null,referrer:null,lead_date:null,apply_submit_date:null,apply_result_date:null,sale_contract_date:null,land_contract_date:null,loan_apply_date:null,handover_date:null}).id
   }else if(action==='candidate'){
     if(!pr||!candidate)throw Error('見込みと引継ぎ先を選択してください')
     prospectStore.update(pr.id,{candidate_customer_id:candidate.id,customer_name:candidate.name,customer_name_kana:candidate.name_kana})
@@ -58,6 +59,6 @@ export async function saveBillingRuntime<T>(request:Record<string,unknown>|null,
     if(pr)prospectStore.update(pr.id,{ownership_state:'completed'})
     snapshot.transfers.push({id:snapshot.transfers.length+1,project_id:id,from_customer_id:before.customer_id??before.previous_owner_customer_id,to_customer_id:input.newOwner,transfer_date:input.date,contract_before:input.contract,contract_after:prepared.after.contract})
   }else throw Error('この練習環境は所有者引継ぎの操作用です。この保存操作には対応していません。')
-  snapshot.ownershipWorkflowEvents!.push({operation_key:crypto.randomUUID(),project_id:id,prospect_id:pr?.id??null,action,effective_on:new Date().toLocaleDateString('sv-SE'),created_at:new Date().toISOString(),reason:'架空データの操作練習',before_snapshot:{project:before},after_snapshot:{project:projectStore.getById(id)}})
+  snapshot.ownershipWorkflowEvents!.push({operation_key:crypto.randomUUID(),project_id:id,prospect_id:prospectId,action,effective_on:new Date().toLocaleDateString('sv-SE'),created_at:new Date().toISOString(),reason:String(v.reason||'架空データの操作練習'),before_snapshot:{project:before},after_snapshot:{project:projectStore.getById(id)}})
   return reload()
 }

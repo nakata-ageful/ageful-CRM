@@ -30,6 +30,7 @@ import { ProspectDetailView } from './views/ProspectDetail'
 import {BillingAccessGate,AccountControls} from './components/BillingAccessGate'
 import {OwnershipTransferEditor} from './components/OwnershipTransferEditor'
 import {OwnershipWorkflowPanel} from './components/OwnershipWorkflowPanel'
+import {HistoryNoteEditor} from './components/HistoryNoteEditor'
 import {OwnershipWorkflowHistory} from './components/OwnershipWorkflowHistory'
 import {billingRuntimeEnabled,loadBillingRuntime,saveBillingRuntime,hasPendingBillingRuntime,type BillingRuntimeSnapshot} from './lib/billing-runtime'
 import type {BillingHistoryData} from './components/BillingHistorySection'
@@ -355,6 +356,8 @@ function MainApp() {
   }
 
 
+  const startEvent=prospectDetail?.ownership_project_id==null?undefined:runtime?.ownershipWorkflowEvents?.find(e=>
+    e.action==='start'&&e.project_id===prospectDetail.ownership_project_id&&e.prospect_id===prospectDetail.id)
   const projectId=projectDetail?.project.id
   const ownerLabel=(id:unknown)=>{
     const owner=customers.find(c=>c.id===id)
@@ -571,6 +574,10 @@ function MainApp() {
             )}
             {view === 'prospect-detail' && prospectDetail && (
               <ProspectDetailView
+                transferMemo={startEvent&&runtime?<HistoryNoteEditor key={String(startEvent.operation_key)}
+                  kind="workflow" projectId={Number(startEvent.project_id)} targetId={String(startEvent.operation_key)}
+                  original={String(startEvent.reason??'')} notes={runtime.historyNotes}
+                  onSave={runtime.historyNotesReady?value=>saveRuntime({action:'history_note',value}):undefined}/>:undefined}
                 ownerName={projectRows.find(row=>row.id===prospectDetail.ownership_project_id)?.customer_name}
                 prospect={prospectDetail}
                 onBack={() => { setView('prospects'); reloadProspects() }}

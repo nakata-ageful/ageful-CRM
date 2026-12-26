@@ -1,10 +1,11 @@
+import { targets, defaults, csvTables, columnsFor, tableCsv } from '../lib/table-export'
 import { crmExclusions, selectedJson } from '../lib/outbound-export'
 import {customerDisplayName} from '../lib/customer-search'
 import { useRef, useState } from 'react'
 import type { CsvImportRow, BillingImportRow } from '../types'
 import { bulkImportProjects, exportAllData, restoreAllData } from '../lib/actions'
 import { useToast } from '../components/Toast'
-import { EXPORT_FIELD_DEFS, type ExportFieldDef } from '../lib/export-fields'
+import { EXPORT_FIELD_DEFS } from '../lib/export-fields'
 import { annualBillableTotalInc } from '../lib/billing'
 import {billingItemSummary} from '../lib/billing-item-selection'
 import {managementBillingContract,managementEventFromStorage,managementActiveOn} from '../lib/management-lifecycle'
@@ -710,46 +711,6 @@ function csvEscape(v: unknown): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-function buildCsv(fields: ExportFieldDef[], rows: Record<string, unknown>[]): string {
-  const header = fields.map(f => csvEscape(f.label)).join(',')
-  const body = rows.map(r => fields.map(f => csvEscape(r[f.key])).join(',')).join('\n')
-  return header + '\n' + body
-}
-
-/**
- * 顧客・発電所・契約の選択項目を「1発電所=1行」に結合したCSVを生成する。
- * 顧客は project.customer_id、契約は contract.project_id で結合（いずれも発電所に対し1件）。
- * 列名は種別が分かるよう顧客/契約側に接頭辞を付ける。
- */
-function buildJoinedCsv(
-  tables: Record<string, Record<string, unknown>[]>,
-  fieldSel: Record<string, Record<string, boolean>>,
-): string {
-  const customersById = new Map((tables.customers ?? []).map(c => [c.id as number, c]))
-  const contractsByProject = new Map((tables.contracts ?? []).map(c => [c.project_id as number, c]))
-  const defOf = (key: string) => EXPORT_FIELD_DEFS.find(t => t.key === key)?.fields ?? []
-  const projFields = defOf('projects').filter(f => fieldSel.projects?.[f.key])
-  const custFields = defOf('customers').filter(f => fieldSel.customers?.[f.key])
-  const conFields = defOf('contracts').filter(f => fieldSel.contracts?.[f.key])
-  if (projFields.length + custFields.length + conFields.length === 0) return ''
-
-  const header = [
-    ...projFields.map(f => f.label),
-    ...custFields.map(f => `顧客: ${f.label}`),
-    ...conFields.map(f => `契約: ${f.label}`),
-  ]
-  const lines = (tables.projects ?? []).map(p => {
-    const cust = customersById.get(p.customer_id as number) ?? {}
-    const con = contractsByProject.get(p.id as number) ?? {}
-    return [
-      ...projFields.map(f => p[f.key]),
-      ...custFields.map(f => cust[f.key]),
-      ...conFields.map(f => con[f.key]),
-    ]
-  })
-  return [header, ...lines].map(cols => cols.map(csvEscape).join(',')).join('\n')
-}
-
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -760,10 +721,11 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 /** 一部選択のとき indeterminate（－）表示になるチェックボックス */
-function TriCheckbox({ checked, indeterminate, onChange }: { checked: boolean; indeterminate: boolean; onChange: (v: boolean) => void }) {
+function TriCheckbox({ label, checked, indeterminate, onChange }: { label: string; checked: boolean; indeterminate: boolean; onChange: (v: boolean) => void }) {
   return (
     <input
       type="checkbox"
+      aria-label={label}
       checked={checked}
       ref={el => { if (el) el.indeterminate = indeterminate }}
       onChange={e => onChange(e.target.checked)}
@@ -786,23 +748,23 @@ export function CsvImport({ onReload }: Props) {
   const [csvFormat, setCsvFormat] = useState<FormatType>('template')
   // エクスポート・復元
   const [exporting, setExporting] = useState(false)
-  // エクスポート形式と項目選択（データ種別→項目→boolean。デフォルト全選択）
-  const [exportFormat, setExportFormat] = useState<'json' | 'csv'>('json')
-  // 含めるデータ（種別→項目→boolean。デフォルト全選択）
-  const [fieldSel, setFieldSel] = useState<Record<string, Record<string, boolean>>>(
-    () => Object.fromEntries(EXPORT_FIELD_DEFS.map(t => [t.key, Object.fromEntries(t.fields.map(f => [f.key, true]))]))
-  )
+  const [exportFormat, setExportFormat] = useState<'json' | 'csv'>('csv')
+  const [csvSelection, setCsvSelection] = useState(() => defaults('projects'))
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({})
   const [fieldSearch, setFieldSearch] = useState('')
-  // CSV出力時、顧客・発電所・契約を「発電所ごと1行」に結合するか
-  const [csvJoin, setCsvJoin] = useState(false)
+  const [target, setTarget] = useState('projects')
+  const [jsonSelection, setJsonSelection] = useState<Record<string, Record<string, boolean>>>({})
+  const isCsv = exportFormat === 'csv'
+  const fieldSel = isCsv ? csvSelection : jsonSelection
+  const setFieldSel = isCsv ? setCsvSelection : setJsonSelection
+  const tables = isCsv ? csvTables(target) : EXPORT_FIELD_DEFS
+  const preview = isCsv ? columnsFor(target, fieldSel) : []
+  const count = tables.reduce((n,t) => n + t.fields.filter(f => fieldSel[t.key]?.[f.key]).length, 0)
 
-  const hasAnySelection = EXPORT_FIELD_DEFS.some(t => t.fields.some(f => fieldSel[t.key]?.[f.key]))
-
-  function setTableAll(tableKey: string, v: boolean) {
-    const def = EXPORT_FIELD_DEFS.find(t => t.key === tableKey)
-    if (!def) return
-    setFieldSel(prev => ({ ...prev, [tableKey]: Object.fromEntries(def.fields.map(f => [f.key, v])) }))
+  function setVisibleFields(tableKey: string, keys: string[], v: boolean) {
+    setFieldSel(prev => ({ ...prev, [tableKey]: {
+      ...prev[tableKey], ...Object.fromEntries(keys.map(key => [key, v])),
+    } }))
   }
   const [restoreProgress, setRestoreProgress] = useState('')
   const [restorePreview, setRestorePreview] = useState<ExportData | null>(null)
@@ -918,27 +880,11 @@ export function CsvImport({ onReload }: Props) {
     setExporting(true)
     try {
       const data = await exportAllData()
-      const tables = data as unknown as Record<string, Record<string, unknown>[]>
       const date = new Date().toISOString().slice(0, 10)
-
-      if (exportFormat === 'csv') {
-        if(billingRuntimeEnabled&&Object.values(fieldSel.annual_records??{}).some(Boolean))throw Error('この旧形式の「請求記録」CSVには、切替後の各回の請求・入金を出せません。「請求記録」の選択を外すか、全アプリデータのJSONを使用してください。古い記録だけの請求CSVは出力しません。')
-        // 選択した種別・項目を1ファイルにまとめる。種別ごとに見出し行＋表を積み上げ、間に空行を入れる
-        const sections: string[] = []
-        // 結合モード: 顧客・発電所・契約を発電所ごと1行に統合して先頭に置く
-        const joinKeys = ['customers', 'projects', 'contracts']
-        if (csvJoin) {
-          const joined = buildJoinedCsv(tables, fieldSel)
-          if (joined) sections.push('■ 発電所一覧（顧客・契約と結合）\n' + joined)
-        }
-        for (const t of EXPORT_FIELD_DEFS) {
-          if (csvJoin && joinKeys.includes(t.key)) continue // 結合モードでは3種は上でまとめて出力済み
-          const fields = t.fields.filter(f => fieldSel[t.key]?.[f.key])
-          if (fields.length === 0) continue
-          sections.push(`■ ${t.label}\n` + buildCsv(fields, tables[t.key] ?? []))
-        }
-        const combined = sections.join('\n\n')
-        downloadBlob(new Blob(['\uFEFF' + combined], { type: 'text/csv;charset=utf-8' }), `ageful_export_${date}.csv`)
+      if (isCsv) {
+        if (billingRuntimeEnabled && target === 'annual_records') throw Error('各回の請求CSVをご利用ください。')
+        const combined = tableCsv(data, target, fieldSel)
+        downloadBlob(new Blob(['\uFEFF' + combined], { type: 'text/csv;charset=utf-8' }), `ageful_${targets[target].label}_${date}.csv`)
       } else {
         const json = JSON.stringify(selectedJson(data, fieldSel), null, 2)
         downloadBlob(new Blob([json], { type: 'application/json' }), `ageful_selected_${date}.json`)
@@ -999,110 +945,66 @@ export function CsvImport({ onReload }: Props) {
 
   return (
     <div>
-      {/* テンプレートDL + ファイル選択 */}
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <button className="btn btn-sub" onClick={downloadTemplate}>
-            📥 CSVテンプレートをダウンロード
-          </button>
-          <span style={{ color: '#64748b', fontSize: 13 }}>
-            案件CSVまたは請求CSVを選択してください。形式は自動検出されます。
-          </span>
+      <section className="card export-panel">
+        <div className="export-line">
+          <h2>データのエクスポート</h2>
+          <label>形式　<select aria-label="出力形式" value={exportFormat}
+            onChange={e => { setExportFormat(e.target.value === 'csv' ? 'csv' : 'json'); setFieldSearch(''); setExpandedTables({}) }}>
+            <option value="csv">CSV（Excel用）</option><option value="json">JSON（項目指定）</option>
+          </select></label>
         </div>
-      </div>
-
-      {billingRuntimeEnabled && (
-        <div className="card" style={{ marginBottom: 16 }}>
-          <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>ハガキの営業除外</h3>
-          <p style={{ margin: '0 0 10px', fontSize: 13 }}>
-            保管済みを除く全発電所の発電所ID・設備ID・営業状況を出力します。顧客名・住所・請求情報は含みません。
-            ハガキアプリでこのファイルを取り込み、設備IDがない発電所は個別に確認してください。
-          </p>
-          <button type="button" className="btn btn-main" disabled={exporting} onClick={handleSalesExport}>
-            営業除外用JSONをダウンロード
-          </button>
-        </div>
-      )}
-
-      {/* データ移行セクション */}
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div style={{ fontWeight: 600, marginBottom: 8, fontSize: 14 }}>📦 データ移行（エクスポート / 復元）</div>
-        <div style={{ fontSize: 13, color: '#64748b', marginBottom: 12 }}>
-          出力する形式とデータ・項目を選んでエクスポートできます。
-        </div>
-        {billingRuntimeEnabled&&<div style={{marginBottom:16}}>
-          <button className="btn btn-main" disabled={exporting} onClick={handleFullRuntimeBackup}>全アプリデータを保存（新しい請求・所有者変更履歴を含むJSON）</button>
-          <button className="btn" disabled={exporting} onClick={handleUnitCsv}>各回の請求CSVをダウンロード</button>
-          <p>下の項目選択に関係なく、請求・所有者変更・引継ぎ手続き・管理終了など、アプリの対象データをまとめて取得します。顧客情報を含むため、安全な場所に保管してください。ログイン設定・添付ファイル本体・DB構造は含まれず、Supabase全体の復元用バックアップとは別です。</p>
-          <p>下の金額確認CSVは現在の契約条件です。過去の請求実額ではありません。旧形式の請求記録CSVは、切替後の記録が抜けるため使用できません。</p>
-        </div>}
-
-        {/* 金額確認CSV（定型・ワンクリック） */}
-        <div style={{ marginBottom: 14, padding: '12px 14px', background: '#f0f9ff', borderRadius: 8, borderLeft: '3px solid #0ea5e9' }}>
-          <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4 }}>💰 金額確認CSV（発電所 × 費目）</div>
-          <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
-            1行=1発電所で、費目ごと（年次保守料・土地賃料・保険料など）の金額を横並びにした表。
-            右端に発電所ごとの年間合計、最下行に費目ごとの合計が入り、Excelでそのまま確認できます。
-            費目ごとの自社請求対象・対象外と、対象外の記録額も出力します。全費目の合計は自社の売上実績ではありません。
+        {isCsv && <>
+          <h3>出力対象</h3>
+          <div className="export-targets">
+            {Object.entries(targets).filter(([k]) => !billingRuntimeEnabled || k !== 'annual_records').map(([key, item]) =>
+              <button key={key} type="button" aria-pressed={target === key} onClick={() => {
+                if (key === target) return
+                setTarget(key); setCsvSelection(defaults(key)); setExpandedTables({}); setFieldSearch('')
+              }}>{item.label}</button>)}
           </div>
-          <button className="btn btn-main btn-sm" onClick={handleExportKingaku} disabled={exporting}>
-            {exporting ? '⏳ 作成中...' : '⬇ 金額確認CSVをダウンロード'}
-          </button>
-        </div>
-
-        {/* 形式選択 */}
-        <div style={{ display: 'flex', gap: 16, marginBottom: 10, fontSize: 13 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-            <input type="radio" checked={exportFormat === 'json'} onChange={() => setExportFormat('json')} />
-            JSON（選択項目のみ）
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-            <input type="radio" checked={exportFormat === 'csv'} onChange={() => setExportFormat('csv')} />
-            CSV（Excel用・1ファイルにまとめて出力）
-          </label>
-        </div>
-
-        {exportFormat === 'csv' && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13, marginBottom: 10, padding: '8px 10px', background: '#f8fafc', borderRadius: 6 }}>
-            <input type="checkbox" checked={csvJoin} onChange={e => setCsvJoin(e.target.checked)} />
-            <span>顧客・発電所・契約の項目を「発電所ごと1行」に結合して1つの表にする
-              <span style={{ display: 'block', fontSize: 11, color: '#94a3b8', marginTop: 2 }}>選択した各項目が横に並んだ一覧になります。請求記録・保守などは別表として続けて出力します。</span>
-            </span>
-          </label>
-        )}
-
+          <p>全件（保管済みを含む） · {targets[target].scope}</p>
+          {count > 0 && <div className="export-head" aria-label="出力する列のプレビュー">
+            {preview.slice(0,5).map(c => <span key={c.table+c.key}>{c.label}</span>)}
+            {count > 5 && <span>ほか{count - 5}列</span>}
+          </div>}
+        </>}
+        {!isCsv && <p>選んだ項目を全件出力します。{billingRuntimeEnabled && '請求の各回や所有者変更履歴は下の「全アプリデータを保存」を使ってください。'}</p>}
+        <details className="export-fields" key={exportFormat + target} open={!isCsv}>
+          <summary>出力する列を選ぶ（{count}列）</summary>
         {/* 項目検索 */}
         <input
           className="form-input"
           placeholder="🔍 項目名で検索（例: 住所、契約日、パネル）"
           value={fieldSearch}
           onChange={e => setFieldSearch(e.target.value)}
-          style={{ marginBottom: 8, width: 300 }}
+          style={{ marginBottom: 8, width: '100%' }}
         />
 
         {/* データ種別 → 項目 の階層選択（開くと項目単位でチェックできる） */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
-          {EXPORT_FIELD_DEFS.map(t => {
+          {tables.map(t => {
             const sel = fieldSel[t.key] ?? {}
             const q = fieldSearch.trim()
             const tableLabelHit = q !== '' && t.label.includes(q)
             const matchedFields = q === '' || tableLabelHit ? t.fields : t.fields.filter(f => f.label.includes(q))
             if (q !== '' && !tableLabelHit && matchedFields.length === 0) return null
             const nSel = t.fields.filter(f => sel[f.key]).length
-            const allSel = nSel === t.fields.length
+            const nVisible = matchedFields.filter(f => sel[f.key]).length
             const isExpanded = q !== '' ? true : !!expandedTables[t.key]
             return (
               <div key={t.key} style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: '#f8fafc' }}>
-                  <TriCheckbox checked={allSel} indeterminate={nSel > 0 && !allSel} onChange={v => setTableAll(t.key, v)} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', flexWrap: 'wrap', background: '#f8fafc' }}>
+                  <TriCheckbox label={t.label + 'の表示中の列をすべて選択'} checked={nVisible === matchedFields.length}
+                    indeterminate={nVisible > 0 && nVisible < matchedFields.length}
+                    onChange={v => setVisibleFields(t.key, matchedFields.map(f => f.key), v)} />
                   <span style={{ fontWeight: 600, fontSize: 13 }}>{t.label}</span>
                   <span style={{ fontSize: 11, color: '#94a3b8' }}>{nSel}/{t.fields.length} 項目</span>
-                  <button
+                  {!q && <button
                     style={{ marginLeft: 'auto', background: 'none', border: 'none', cursor: 'pointer', fontSize: 11, color: '#64748b' }}
                     onClick={() => setExpandedTables(prev => ({ ...prev, [t.key]: !isExpanded }))}
                   >
                     {isExpanded ? '▲ 閉じる' : '▼ 項目を選ぶ'}
-                  </button>
+                  </button>}
                 </div>
                 {isExpanded && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 4, padding: '8px 12px' }}>
@@ -1120,22 +1022,34 @@ export function CsvImport({ onReload }: Props) {
           })}
         </div>
 
-        <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 10 }}>
-          {exportFormat === 'json'
-            ? '選択した項目と出力日時・形式の版だけを保存します。全項目を選んでも新しい請求・所有者変更の履歴は含みません。'
-            : '※ CSVはExcelでの確認用です。これだけではDBを元通りに復元できません。復元用のバックアップは別途保管してください。'}
-        </div>
-
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button className="btn btn-main" onClick={handleExport} disabled={exporting || !hasAnySelection}>
-            {exporting ? '⏳ エクスポート中...' : '⬇ 選択した項目をエクスポート'}
-          </button>
+        </details>
+        {count === 0 && <p role="status">出力する列を1つ以上選んでください。</p>}
+        <button className="btn btn-main export-download" onClick={handleExport} disabled={exporting || !count}>
+          {exporting ? '作成中…' : isCsv ? 'CSVをダウンロード' : 'JSONをダウンロード'}
+        </button>
+      </section>
+      <div className="card export-tools">
+        <h3>定型の出力</h3>
+        {billingRuntimeEnabled && <button className="btn btn-sub" disabled={exporting} onClick={handleUnitCsv}>各回の請求CSVをダウンロード</button>}
+        <button className="btn btn-sub" disabled={exporting} onClick={handleExportKingaku}>金額確認CSV（契約の費目別）</button>
+        <p>金額確認は契約条件の集計です。自社の請求対象外も含みます。</p>
+        {billingRuntimeEnabled && <details>
+          <summary>ハガキの営業除外</summary>
+          <p>保管済みを除く発電所ID・設備ID・営業状況のみ。設備IDのない発電所は個別に確認してください。</p>
+          <button className="btn btn-sub" disabled={exporting} onClick={handleSalesExport}>営業除外用JSONをダウンロード</button>
+        </details>}
+        <details>
+          <summary>バックアップ・復元</summary>
+          {billingRuntimeEnabled && <>
+            <p>列の選択に関係なく請求・所有者変更履歴と顧客情報を含みます。安全に保管してください。ログイン設定・添付ファイル本体・DB構造は含みません。</p>
+            <button className="btn btn-sub" disabled={exporting} onClick={handleFullRuntimeBackup}>全アプリデータを保存（JSON）</button>
+          </>}
           <button className="btn btn-sub" onClick={() => restoreFileRef.current?.click()} disabled={hasSupabaseEnv} title={hasSupabaseEnv ? RESTORE_DISABLED_MESSAGE : undefined}>
             {hasSupabaseEnv ? '復元は現在停止中' : '⬆ バックアップから復元'}
           </button>
           <input ref={restoreFileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleRestoreFile} />
-        </div>
         {hasSupabaseEnv && <div style={{ fontSize: 11, color: '#b45309', marginTop: 8 }}>{RESTORE_DISABLED_MESSAGE}</div>}
+        </details>
       </div>
 
       {/* 復元プレビュー */}
@@ -1175,6 +1089,20 @@ export function CsvImport({ onReload }: Props) {
           </div>
         </div>
       )}
+
+      <details className="card export-import">
+        <summary>CSVの取り込み・テンプレート</summary>
+      {/* テンプレートDL + ファイル選択 */}
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <button className="btn btn-sub" onClick={downloadTemplate}>
+            📥 CSVテンプレートをダウンロード
+          </button>
+          <span style={{ color: '#64748b', fontSize: 13 }}>
+            案件CSVまたは請求CSVを選択してください。形式は自動検出されます。
+          </span>
+        </div>
+      </div>
 
       {state === 'idle' && (
         <div
@@ -1340,6 +1268,7 @@ export function CsvImport({ onReload }: Props) {
           <div style={{ marginTop: 8, fontSize: 12, color: '#94a3b8' }}>* 必須項目</div>
         </div>
       )}
+      </details>
     </div>
   )
 }

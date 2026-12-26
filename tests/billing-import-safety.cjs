@@ -37,6 +37,7 @@ const synthetic = { project_name: '架空発電所', billing_method: '請求書'
       } }
       if (name === 'react/jsx-runtime') return require(name)
       if (name === '../components/Toast') return { useToast: () => message => messages.push(message) }
+      if (name === '../lib/table-export') return { targets: {projects: {}}, defaults: () => ({}), csvTables: () => [], columnsFor: () => [] }
       if (name === '../lib/export-fields') return { EXPORT_FIELD_DEFS: [] }
       if (name === '../lib/supabase') return { hasSupabaseEnv: true }
       if (name === '../lib/restore-safety') return { RESTORE_DISABLED_MESSAGE: '復元停止' }

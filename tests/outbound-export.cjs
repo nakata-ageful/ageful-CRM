@@ -17,12 +17,12 @@ const example = {
   project_management_events: [], billing_units: [{ private: sentinel }], unknown_future_table: [sentinel], backup_scope: sentinel,
 }
 const before = JSON.stringify(example)
-let format, selection, join, blob, slot
+let format, selection, target, blob, slot
 const mocks = {
   react: { ...React, useRef: () => ({ current: null }), useState: initial => {
     const value = typeof initial === 'function' ? initial() : initial
     const index = slot++
-    return [index === 8 ? format : index === 9 ? selection : index === 12 ? join : value, () => {}]
+    return [index === 8 ? format : index === 9 || index === 13 ? selection : index === 12 ? target : value, () => {}]
   } },
   'react/jsx-runtime': require('react/jsx-runtime'),
   '../lib/actions': { exportAllData: async () => example },
@@ -89,13 +89,32 @@ assert.equal(visible.projects[0].notes, sentinel)
 assert.equal(visible.billing_units, undefined)
 assert.equal(visible.unknown_future_table, undefined)
 
+const { tableCsv, defaults, targets, columnsFor, csvTables } = load(path.join(root, 'src/lib/table-export.ts'))
+for (const scope of Object.keys(targets)) {
+  const tables = csvTables(scope)
+  const columns = columnsFor(scope,defaults(scope))
+  assert.equal(columns.length,Object.values(targets[scope].columns).flat().length)
+  const names = columnsFor(scope,Object.fromEntries(tables.map(t=>[t.key,Object.fromEntries(t.fields.map(f=>[f.key,true]))]))).map(c=>c.label)
+  assert.equal(new Set(names).size,names.length,scope)
+}
+assert.throws(()=>tableCsv(example,'annual_records',defaults('annual_records')))
+assert.throws(()=>tableCsv({...example, projects:[project,project]},'combined',defaults('combined')))
+assert.throws(()=>tableCsv({...example, contracts:null},'combined',defaults('combined')))
+assert.throws(()=>tableCsv(example,'projects',{projects:{internal:true}}))
+assert.equal(tableCsv(example,'projects',{projects:{grid_id:true}}),'設備ID\r\nAA00123D24')
+assert.equal(tableCsv({...example,projects:[]},'projects',{projects:{grid_id:true}}),'設備ID')
+assert.equal(tableCsv({...example,projects:[{notes:'  =1+1'}]},'projects',{projects:{notes:true}}),"備考\r\n'  =1+1")
+assert.equal(tableCsv({...example,prospects:[{apply_tasks:{確認:true,申込:false}}]},'prospects',
+  {prospects:{apply_tasks:true}}).split('\r\n')[1], '確認：はい、申込：いいえ')
+assert.equal(tableCsv({...example,version:1,contracts:[{id:10,project_id:123}],annual_records:[{contract_id:10,year:2026}]},
+  'annual_records',{projects:{grid_id:true},annual_records:{year:true}}),'設備ID,年度\r\nAA00123D24,2026')
 function buttons(node) {
   if (Array.isArray(node)) return node.flatMap(buttons)
   if (!node?.props) return []
   return [...(node.type === 'button' ? [node] : []), ...buttons(node.props.children)]
 }
-async function download(label, kind = 'json', joined = false) {
-  blob = null; slot = 0; format = kind; join = joined
+async function download(label, kind = 'json', scope = 'combined') {
+  blob = null; slot = 0; format = kind; target = scope
   selection = { projects: { grid_id: true, internal: true }, contracts: { plan_weeding: true } }
   const button = buttons(CsvImport({ onReload: denied })).find(b => String(b.props.children).includes(label))
   assert.ok(button && !button.props.disabled)
@@ -104,12 +123,13 @@ async function download(label, kind = 'json', joined = false) {
   return blob.text()
 }
 ;(async () => {
-  const label = '選択した項目をエクスポート'
+  const label = 'JSONをダウンロード'
   assert.deepEqual(JSON.parse(await download(label)), {
     version: 2, exported_at: example.exported_at, projects: [{ grid_id: 'AA00123D24' }], contracts: [{ plan_weeding: '年2回' }],
   })
-  for (const joined of [true, false]) {
-    const csv = await download(label, 'csv', joined)
+  for (const scope of ['contracts', 'combined']) {
+    const csv = await download('CSVをダウンロード', 'csv', scope)
+    assert.equal(csv, '設備ID,除草プラン\r\nAA00123D24,年2回')
     assert.ok(csv.includes('AA00123D24') && csv.includes('年2回') && !csv.includes(sentinel))
   }
   assert.deepEqual(JSON.parse(await download('営業除外用JSON')), snapshot())

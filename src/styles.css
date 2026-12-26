@@ -1041,3 +1041,28 @@ input[type="number"] {
 .billing-cycle-settings p { color:#475569; line-height:1.7; }
 .billing-cycle-settings .standard-editor label { display:block; margin:12px 0; }
 .billing-cycle-settings .standard-editor .form-input { margin-top:6px; width:100%; }
+
+/* データのエクスポート */
+.export-panel, .export-tools { margin-bottom: 16px; }
+.export-panel h2 { margin: 0; font-size: 20px; }
+.export-panel h3, .export-tools h3 { font-size: 16px; margin: 0 0 12px; }
+.export-line, .export-targets { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.export-line { justify-content: space-between; padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid #e2e8f0; }
+.export-targets button, .export-line select {
+  font: inherit; font-size: 14px; border-radius: 8px; padding: 10px 14px;
+  color: #334155; border: 1px solid #cbd5e1; background: white; cursor: pointer;
+}
+.export-targets button[aria-pressed=true] { background: #e0f2fe; color: #075985; border-color: #0284c7; font-weight: 700; }
+.export-panel p, .export-tools p { font-size: 14px; color: #475569; margin: 12px 0; line-height: 1.6; }
+.export-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 1px; border: 1px solid #dbe4ee; background: #dbe4ee; border-radius: 8px; overflow: hidden; }
+.export-head span { background: #f8fafc; font-size: 14px; padding: 10px; color: #334155; }
+.export-panel summary, .export-tools summary, .export-import summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 14px 0; color: #03648e; }
+.export-tools details { border-top: 1px solid #e2e8f0; }
+.export-tools .btn { margin: 0 8px 6px 0; white-space: normal; max-width: 100%; }
+.export-download { margin-top: 6px; }
+@media (max-width: 620px) {
+  .export-targets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .export-targets button { padding: 10px 2px; }
+  .export-download { width: 100%; }
+  .export-head { grid-template-columns: repeat(2, 1fr); }
+}

@@ -8,6 +8,7 @@ export type CertificateData = {
 export const certificateEmpty:CertificateData={businessName:'',businessAddress:'',siteAddress:'',gridId:'',certifiedAt:'',panelMaker:'',panelModel:'',panelCount:'',panelKw:''}
 const norm=(s:string)=>s.normalize('NFKC').replace(/(?<=\d)[ー−‐](?=\d)/g,'-').trim()
 const compact=(s:string)=>norm(s).replace(/\s/g,'')
+export const isCertificateTitle=(text:string)=>compact(text).includes('発電の認定の証明について')||compact(text).includes('再生可能エネルギー発電事業計画の変更認定について')
 export const certificateSame=(a:unknown,b:unknown)=>compact(String(a??''))===compact(String(b??''))
 
 /** The supported JPEA form has labels in the left column and values to their right.
@@ -16,7 +17,7 @@ export const certificateSame=(a:unknown,b:unknown)=>compact(String(a??''))===com
 export function parseCertificate(items:CertificateText[]):CertificateData {
   const content=items.map(i=>({...i,text:norm(i.text)})).filter(i=>i.text)
   const titles=[...new Set(content.map(i=>i.page))].map(page=>content.filter(i=>i.page===page).map(i=>compact(i.text)).join(''))
-  if(!titles.some(t=>t.includes('発電の認定の証明について')||t.includes('再生可能エネルギー発電事業計画の変更認定について')))throw Error('対応する認定書の書式を確認できませんでした。JPEAの認定証明書または変更認定通知書PDFを選んでください。')
+  if(!titles.some(isCertificateTitle))throw Error('対応する認定書の書式を確認できませんでした。JPEAの認定証明書または変更認定通知書PDFを選んでください。')
   function value(label:string|string[]):string {
     const names=Array.isArray(label)?label:[label]
     const labels=content.filter(i=>names.includes(compact(i.text)))

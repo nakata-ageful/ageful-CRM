@@ -1,4 +1,6 @@
 import {parseCertificate,type CertificateText} from './meti-certificate'
+import {createPowerOcr} from './power-contract-ocr'
+import {readCertificateScan} from './meti-certificate-ocr'
 
 const stopped=()=>new Error('PDFの読み込みを中止しました。')
 /** File bytes stay in this browser. Parsing runs in PDF.js's worker, created
@@ -6,13 +8,14 @@ const stopped=()=>new Error('PDFの読み込みを中止しました。')
 export async function readCertificate(file:File,signal:AbortSignal,onProgress:(s:string)=>void){
   if(signal.aborted)throw stopped()
   if(!/\.pdf$/i.test(file.name)||file.size>15*1024*1024||file.size===0)throw Error('15MB以内のPDFファイルを選んでください。')
+  let ocr:ReturnType<typeof createPowerOcr>|undefined,scanPages=0
   let rejectWait:(e:Error)=>void=()=>{},destroy:(()=>Promise<void>)|undefined,forceStop:(()=>void)|undefined,cancelled=false
   const interrupted=new Promise<never>((_,reject)=>{rejectWait=reject})
   const wait=<T,>(promise:Promise<T>)=>Promise.race([promise,interrupted])
-  const cancel=(error:Error)=>{cancelled=true;rejectWait(error);forceStop?.();void destroy?.().catch(()=>{})}
+  const cancel=(error:Error)=>{cancelled=true;rejectWait(error);ocr?.stop();forceStop?.();void destroy?.().catch(()=>{})}
   const abort=()=>cancel(stopped())
   signal.addEventListener('abort',abort,{once:true})
-  const timeout=setTimeout(()=>cancel(new Error('PDFの読み込みに時間がかかっています。通信状況やPDFを確認して、もう一度お試しください。')),45000)
+  const timeout=setTimeout(()=>cancel(new Error('PDFの読み込みに時間がかかっています。通信状況やPDFを確認して、もう一度お試しください。')),120000)
   try{
     const bytes=new Uint8Array(await wait(file.arrayBuffer()))
     if(new TextDecoder().decode(bytes.slice(0,1024)).indexOf('%PDF-')<0)throw Error('PDFファイルを確認してください。')
@@ -24,7 +27,7 @@ export async function readCertificate(file:File,signal:AbortSignal,onProgress:(s
     let engineWorker:InstanceType<typeof pdfjs.PDFWorker>|undefined,disposed=false
     forceStop=()=>{if(disposed)return;disposed=true;engineWorker?.destroy();port.terminate()}
     engineWorker=pdfjs.PDFWorker.create({port})
-    const task=pdfjs.getDocument({data:bytes,worker:engineWorker,cMapUrl:`${location.origin}/pdf-resources/cmaps/`,cMapPacked:true,stopAtErrors:true})
+    const task=pdfjs.getDocument({data:bytes,worker:engineWorker,cMapUrl:`${location.origin}/pdf-resources/cmaps/`,wasmUrl:`${location.origin}/pdf-resources/wasm/`,cMapPacked:true,stopAtErrors:true})
     let destroyed:Promise<void>|undefined
     destroy=()=>destroyed??(destroyed=task.destroy().finally(()=>forceStop?.()))
     const pdf=await wait(task.promise)
@@ -37,6 +40,19 @@ export async function readCertificate(file:File,signal:AbortSignal,onProgress:(s
       const page=await wait(pdf.getPage(n))
       try{
         const text=await wait(page.getTextContent())
+        if(!text.items.some(i=>'str'in i&&i.str.trim())){
+          if(++scanPages>3)throw Error('画像のページが多いため読み込めません。3ページ以内に分けてください。')
+          if(!ocr){ocr=createPowerOcr(signal,onProgress);await wait(ocr.init())}
+          const base=page.getViewport({scale:1}),scale=Math.min(3,Math.sqrt(4900000/(base.width*base.height)))
+          const viewport=page.getViewport({scale}),canvas=document.createElement('canvas')
+          canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height)
+          try{
+            const context=canvas.getContext('2d');if(!context)throw Error('このブラウザーでは画像を読み取れません。')
+            await wait(page.render({canvasContext:context,canvas,viewport}).promise)
+            const scanned=await wait(readCertificateScan(canvas,context,ocr,n,scale,signal,onProgress))
+            items.push(...scanned)
+          }finally{canvas.width=0;canvas.height=0}
+        }
         for(const i of text.items)if('str'in i){
           characters+=i.str.length
           if(items.length>=20000||characters>1000000)throw Error('このPDFは情報量が多いため読み込めません。認定書だけのPDFを選んでください。')
@@ -45,14 +61,14 @@ export async function readCertificate(file:File,signal:AbortSignal,onProgress:(s
       }finally{page.cleanup()}
     }
     if(signal.aborted)throw stopped()
-    if(!items.some(i=>i.text.trim()))throw Error('画像のみのPDFはまだ読み取れません。文字を選択できる元のPDFを選んでください。')
-    return parseCertificate(items)
+    if(!items.some(i=>i.text.trim()))throw Error('文字を読み取れませんでした。鮮明な認定書PDFを選んでください。')
+    return {...parseCertificate(items),usedOcr:scanPages>0}
   }catch(e){
     if(e instanceof Error&&e.name==='PasswordException')throw Error('パスワード保護のないPDFを選んでください。')
     if(e instanceof Error&&e.name==='InvalidPDFException')throw Error('PDFを読み込めませんでした。元のPDFを確認してください。')
     throw e
   }finally{
-    clearTimeout(timeout);signal.removeEventListener('abort',abort)
+    ocr?.stop();clearTimeout(timeout);signal.removeEventListener('abort',abort)
     if(cancelled){forceStop?.();void destroy?.().catch(()=>{})}
     else if(destroy){
       let cleanupTimer:ReturnType<typeof setTimeout>|undefined

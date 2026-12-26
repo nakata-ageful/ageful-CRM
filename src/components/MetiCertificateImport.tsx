@@ -8,7 +8,7 @@ import {customerDisplayName} from '../lib/customer-search'
 import './MetiCertificateImport.css'
 
 export function MetiCertificateImport({project,customer,onClose,onSaved}:{project:Project;customer:Customer|null;onClose:()=>void;onSaved:()=>void}){
-  const [data,setData]=useState<CertificateData|null>(null),[fileName,setFileName]=useState(''),[pdfUrl,setPdfUrl]=useState('')
+  const [data,setData]=useState<CertificateData|null>(null),[fileName,setFileName]=useState(''),[pdfUrl,setPdfUrl]=useState(''),[scanned,setScanned]=useState(false)
   const [selected,setSelected]=useState<Set<string>>(new Set()),[confirmed,setConfirmed]=useState(false)
   const [busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[progress,setProgress]=useState(''),[error,setError]=useState('')
   const [pending,setPending]=useState<CertificateRequest|null>(null)
@@ -18,11 +18,11 @@ export function MetiCertificateImport({project,customer,onClose,onSaved}:{projec
   async function read(file:File|undefined){
     if(!file||busy||saving||pending)return
     reader.current?.abort();const controller=new AbortController();reader.current=controller
-    setBusy(true);setError('');setData(null);setSelected(new Set());setConfirmed(false);setFileName(file.name);setPdfUrl('');setProgress('PDFを読み込み中…')
+    setBusy(true);setError('');setData(null);setScanned(false);setSelected(new Set());setConfirmed(false);setFileName(file.name);setPdfUrl('');setProgress('PDFを読み込み中…')
     try{
       const {readCertificate}=await import('../lib/meti-certificate-reader')
       const result=await readCertificate(file,controller.signal,setProgress)
-      if(!controller.signal.aborted){setData(result);setPdfUrl(URL.createObjectURL(file))}
+      if(!controller.signal.aborted){setData(result);setScanned(result.usedOcr);setPdfUrl(URL.createObjectURL(file))}
     }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'PDFを読み込めませんでした。元のPDFを確認してください。')}
     finally{if(!controller.signal.aborted)setBusy(false)}
   }
@@ -48,7 +48,7 @@ export function MetiCertificateImport({project,customer,onClose,onSaved}:{projec
       <FormError message={error}/>
       {data&&<>
         <div className="meti-identity"><span>PDFの事業者名</span><b>{data.businessName||'読み取れませんでした'}</b>{mismatch&&<strong>登録中の顧客名・設備IDと違いがあります。PDFが正しいか確認してください。</strong>}</div>
-        <p className="meti-instruction">反映したい項目にチェックしてください。</p>
+        <p className="meti-instruction">{scanned?'スキャン画像から読み取りました。元のPDFで文字や数字を確認し、空欄は手入力してください。':'元のPDFと照合し、反映したい項目にチェックしてください。'}</p>
         <div className="meti-comparison" aria-label="現在の登録内容とPDFの比較">
           <div className="meti-compare-head"><span>反映する項目</span><span>現在の登録内容</span><span>PDFから読み取った内容</span></div>
           {certificateFields.map(f=>{

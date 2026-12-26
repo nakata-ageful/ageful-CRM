@@ -11,7 +11,7 @@ type OcrResult={blocks?:{paragraphs:{lines:OcrLine[]}[]}[]}
  * All engine/language resources are same-origin. No PDF/image leaves the browser. */
 export function createPowerOcr(signal:AbortSignal,onProgress:(s:string)=>void){
  const root=`${location.origin}/pdf-resources/ocr`,port=new Worker(`${root}/worker.min.js`)
- let stopped=false,serial=0,numericLoaded=false
+ let stopped=false,serial=0,numericLoaded=false,recognitionLanguage='jpn' as 'jpn'|'eng'
  const pending=new Map<string,{resolve:(data:OcrResult)=>void;reject:(e:Error)=>void}>()
  const stop=()=>{if(stopped)return;stopped=true;port.terminate();for(const p of pending.values())p.reject(Error('文字認識を中止しました。'));pending.clear()}
  const fail=()=>{for(const p of pending.values())p.reject(Error('画像の文字認識ができませんでした。PDFが鮮明か確認して、もう一度お試しください。'));stop()}
@@ -25,6 +25,16 @@ export function createPowerOcr(signal:AbortSignal,onProgress:(s:string)=>void){
    await job('loadLanguage',{langs:'jpn',options:{langPath:root,gzip:true,cacheMethod:'none',lstmOnly:true}})
    await job('initialize',{langs:'jpn',oem:1,config:{}})
    await job('setParameters',{params:{tessedit_pageseg_mode:'11'}})
+  },
+  async recognizeText(image:Uint8Array,mode:'6'|'7'|'11',rectangle?:PowerCell,whitelist='',language:'jpn'|'eng'='jpn'){
+   if(language!==recognitionLanguage){
+    if(language==='eng'&&!numericLoaded){await job('loadLanguage',{langs:'eng',options:{langPath:root,gzip:true,cacheMethod:'none',lstmOnly:true}});numericLoaded=true}
+    await job('initialize',{langs:language,oem:1,config:{}})
+    recognitionLanguage=language
+   }
+   await job('setParameters',{params:{tessedit_pageseg_mode:mode,tessedit_char_whitelist:whitelist}})
+   const result=await job('recognize',{image,options:rectangle?{rectangle}:{},output:{text:false,blocks:true}})
+   return (result.blocks??[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.map(l=>l.words.map(w=>w.text).join(' ')))).join('\n')
   },
   async read(image:Uint8Array,page:number,height:number,scale:number,tableRows:PowerTableRow[]=[]):Promise<CertificateText[]>{
    await job('setParameters',{params:{tessedit_pageseg_mode:'11'}})

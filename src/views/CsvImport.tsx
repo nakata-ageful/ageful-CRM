@@ -1,4 +1,4 @@
-import { targets, defaults, csvTables, columnsFor, tableCsv } from '../lib/table-export'
+import { targets, defaults, csvTables, exportGrid, exampleData, rowUnit, tableCsv } from '../lib/table-export'
 import { crmExclusions, selectedJson } from '../lib/outbound-export'
 import {customerDisplayName} from '../lib/customer-search'
 import { useRef, useState } from 'react'
@@ -749,19 +749,38 @@ export function CsvImport({ onReload }: Props) {
   // エクスポート・復元
   const [exporting, setExporting] = useState(false)
   const [exportFormat, setExportFormat] = useState<'json' | 'csv'>('csv')
-  const [csvSelection, setCsvSelection] = useState(() => defaults('projects'))
+  const [csvSelection, setCsvSelection] = useState(() => defaults(['projects','customers']))
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({})
   const [fieldSearch, setFieldSearch] = useState('')
-  const [target, setTarget] = useState('projects')
+  const [selected, setSelected] = useState(['projects','customers'])
   const [jsonSelection, setJsonSelection] = useState<Record<string, Record<string, boolean>>>({})
   const isCsv = exportFormat === 'csv'
   const fieldSel = isCsv ? csvSelection : jsonSelection
   const setFieldSel = isCsv ? setCsvSelection : setJsonSelection
-  const tables = isCsv ? csvTables(target) : EXPORT_FIELD_DEFS
-  const preview = isCsv ? columnsFor(target, fieldSel) : []
+  const [actual, setActual] = useState<ReturnType<typeof exportGrid> | null>(null)
+  const options = Object.keys(targets).filter(k => k !== (billingRuntimeEnabled ? 'annual_records' : 'billing_units'))
+  const keys = options.filter(k => selected.includes(k))
+  const tables = isCsv ? csvTables(keys) : EXPORT_FIELD_DEFS
+  const missing = tables.filter(t => !t.fields.some(f => fieldSel[t.key]?.[f.key])).map(t=>t.label)
+  const preview = isCsv && keys.length && !missing.length ? actual ?? exportGrid(exampleData,keys,fieldSel,Math.max(3,keys.length)) : null
+  async function showPreview() {
+    setExporting(true)
+    try {
+      const grid = exportGrid(await exportAllData(),keys,fieldSel,3)
+      setActual(grid)
+    } catch(e) { toast('プレビューを取得できませんでした。' + String(e),'error') }
+    finally { setExporting(false) }
+  }
+  function toggleGroup(key: string) {
+    setActual(null)
+    setSelected(prev=>prev.includes(key) ? prev.filter(k=>k!==key) : [...prev,key])
+    setCsvSelection(prev=>prev[key] ? prev : {...prev,...defaults([key])})
+    setFieldSearch('')
+  }
   const count = tables.reduce((n,t) => n + t.fields.filter(f => fieldSel[t.key]?.[f.key]).length, 0)
 
   function setVisibleFields(tableKey: string, keys: string[], v: boolean) {
+    setActual(null)
     setFieldSel(prev => ({ ...prev, [tableKey]: {
       ...prev[tableKey], ...Object.fromEntries(keys.map(key => [key, v])),
     } }))
@@ -882,9 +901,9 @@ export function CsvImport({ onReload }: Props) {
       const data = await exportAllData()
       const date = new Date().toISOString().slice(0, 10)
       if (isCsv) {
-        if (billingRuntimeEnabled && target === 'annual_records') throw Error('各回の請求CSVをご利用ください。')
-        const combined = tableCsv(data, target, fieldSel)
-        downloadBlob(new Blob(['\uFEFF' + combined], { type: 'text/csv;charset=utf-8' }), `ageful_${targets[target].label}_${date}.csv`)
+        if (billingRuntimeEnabled && keys.includes('annual_records')) throw Error('各回の請求CSVをご利用ください。')
+        const combined = tableCsv(data, keys, fieldSel)
+        downloadBlob(new Blob(['\uFEFF' + combined], { type: 'text/csv;charset=utf-8' }), `ageful_${keys.map(k=>targets[k].label).join('_')}_${date}.csv`)
       } else {
         const json = JSON.stringify(selectedJson(data, fieldSel), null, 2)
         downloadBlob(new Blob([json], { type: 'application/json' }), `ageful_selected_${date}.json`)
@@ -947,34 +966,28 @@ export function CsvImport({ onReload }: Props) {
     <div>
       <section className="card export-panel">
         <div className="export-line">
-          <h2>データのエクスポート</h2>
-          <label>形式　<select aria-label="出力形式" value={exportFormat}
-            onChange={e => { setExportFormat(e.target.value === 'csv' ? 'csv' : 'json'); setFieldSearch(''); setExpandedTables({}) }}>
-            <option value="csv">CSV（Excel用）</option><option value="json">JSON（項目指定）</option>
-          </select></label>
+          <h2>{isCsv ? 'CSVのダウンロード' : 'JSONのダウンロード'}</h2>
+          <button className="export-link" disabled={exporting} onClick={() => {
+            setExportFormat(isCsv ? 'json' : 'csv'); setActual(null); setFieldSearch(''); setExpandedTables({})
+          }}>{isCsv ? 'JSONに切替' : 'CSVに戻る'}</button>
         </div>
+        <fieldset disabled={exporting} className="export-choices">
         {isCsv && <>
-          <h3>出力対象</h3>
+          <h3>出力する情報 <small>複数選択可</small></h3>
           <div className="export-targets">
-            {Object.entries(targets).filter(([k]) => !billingRuntimeEnabled || k !== 'annual_records').map(([key, item]) =>
-              <button key={key} type="button" aria-pressed={target === key} onClick={() => {
-                if (key === target) return
-                setTarget(key); setCsvSelection(defaults(key)); setExpandedTables({}); setFieldSearch('')
-              }}>{item.label}</button>)}
+            {options.map(key=><label key={key}>
+              <input type="checkbox" checked={selected.includes(key)} onChange={()=>toggleGroup(key)}/>
+              {targets[key].label}
+            </label>)}
           </div>
-          <p>全件（保管済みを含む） · {targets[target].scope}</p>
-          {count > 0 && <div className="export-head" aria-label="出力する列のプレビュー">
-            {preview.slice(0,5).map(c => <span key={c.table+c.key}>{c.label}</span>)}
-            {count > 5 && <span>ほか{count - 5}列</span>}
-          </div>}
         </>}
-        {!isCsv && <p>選んだ項目を全件出力します。{billingRuntimeEnabled && '請求の各回や所有者変更履歴は下の「全アプリデータを保存」を使ってください。'}</p>}
-        <details className="export-fields" key={exportFormat + target} open={!isCsv}>
-          <summary>出力する列を選ぶ（{count}列）</summary>
+        {!isCsv && <p>選択した項目のみ出力します。全件バックアップは下の「その他の出力」から。</p>}
+        {(!isCsv || keys.length > 0) && <details className="export-fields" key={exportFormat} open={!isCsv}>
+          <summary>列を変更（{preview?.headers.length ?? count}列）</summary>
         {/* 項目検索 */}
         <input
           className="form-input"
-          placeholder="🔍 項目名で検索（例: 住所、契約日、パネル）"
+          placeholder="項目を検索"
           value={fieldSearch}
           onChange={e => setFieldSearch(e.target.value)}
           style={{ marginBottom: 8, width: '100%' }}
@@ -989,29 +1002,32 @@ export function CsvImport({ onReload }: Props) {
             const matchedFields = q === '' || tableLabelHit ? t.fields : t.fields.filter(f => f.label.includes(q))
             if (q !== '' && !tableLabelHit && matchedFields.length === 0) return null
             const nSel = t.fields.filter(f => sel[f.key]).length
-            const nVisible = matchedFields.filter(f => sel[f.key]).length
-            const isExpanded = q !== '' ? true : !!expandedTables[t.key]
+
+            const isExpanded = q !== '' || !!expandedTables[t.key]
+            const visible = isExpanded || !isCsv ? matchedFields : matchedFields.filter(f =>
+              sel[f.key] || targets[t.key].fields.includes(f.key))
+            const hasMore = matchedFields.length > visible.length || isExpanded
             return (
               <div key={t.key} style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', flexWrap: 'wrap', background: '#f8fafc' }}>
-                  <TriCheckbox label={t.label + 'の表示中の列をすべて選択'} checked={nVisible === matchedFields.length}
-                    indeterminate={nVisible > 0 && nVisible < matchedFields.length}
-                    onChange={v => setVisibleFields(t.key, matchedFields.map(f => f.key), v)} />
+                  {(!isCsv || isExpanded) && <TriCheckbox label={t.label + 'の表示中の列をすべて選択'} checked={matchedFields.every(f=>sel[f.key])}
+                    indeterminate={matchedFields.some(f=>sel[f.key]) && !matchedFields.every(f=>sel[f.key])}
+                    onChange={v => setVisibleFields(t.key, matchedFields.map(f => f.key), v)} />}
                   <span style={{ fontWeight: 600, fontSize: 13 }}>{t.label}</span>
-                  <span style={{ fontSize: 11, color: '#94a3b8' }}>{nSel}/{t.fields.length} 項目</span>
-                  {!q && <button
-                    style={{ marginLeft: 'auto', background: 'none', border: 'none', cursor: 'pointer', fontSize: 11, color: '#64748b' }}
+                  <span style={{ fontSize: 13, color: '#475569' }}>{nSel}/{t.fields.length} 項目</span>
+                  {!q && (hasMore || !isCsv) && <button
+                    style={{ marginLeft: 'auto', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, color: '#03648e' }}
                     onClick={() => setExpandedTables(prev => ({ ...prev, [t.key]: !isExpanded }))}
                   >
-                    {isExpanded ? '▲ 閉じる' : '▼ 項目を選ぶ'}
+                    {isExpanded ? '▲ 閉じる' : '▼ ほかの列'}
                   </button>}
                 </div>
-                {isExpanded && (
+                {(isCsv || isExpanded) && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 4, padding: '8px 12px' }}>
-                    {matchedFields.map(f => (
+                    {visible.map(f => (
                       <label key={f.key} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12.5, cursor: 'pointer' }}>
                         <input type="checkbox" checked={!!sel[f.key]}
-                          onChange={e => setFieldSel(prev => ({ ...prev, [t.key]: { ...prev[t.key], [f.key]: e.target.checked } }))} />
+                          onChange={e => setVisibleFields(t.key,[f.key],e.target.checked)} />
                         {f.label}
                       </label>
                     ))}
@@ -1022,14 +1038,31 @@ export function CsvImport({ onReload }: Props) {
           })}
         </div>
 
-        </details>
-        {count === 0 && <p role="status">出力する列を1つ以上選んでください。</p>}
-        <button className="btn btn-main export-download" onClick={handleExport} disabled={exporting || !count}>
+        </details>}
+        </fieldset>
+        {isCsv && !preview && <p role="status">{keys.length ? missing.join('・') + 'の列を選んでください' : '出力する情報を選んでください'}</p>}
+        {preview && <>
+          <div className="export-preview-title">
+            <strong>{actual ? '全' + actual.total + '行（先頭' + actual.rows.length + '行）' : '表の見本（架空データ）'}</strong>
+            <button className="export-link" disabled={exporting} onClick={()=>actual ? setActual(null) : showPreview()}>
+              {actual ? '見本に戻す' : '実データで確認'}
+            </button>
+          </div>
+          <div className="export-scroll" key={preview.headers.join(",")} tabIndex={0} aria-label="出力プレビュー">
+            <table aria-label="CSVのプレビュー">
+              <thead><tr>{preview.headers.map(h=><th key={h}>{h}</th>)}</tr></thead>
+              <tbody>{preview.rows.map((row,i)=><tr key={i}>{row.map((value,j)=>
+                <td key={j}>{/パスワード|振替口座/.test(preview.headers[j]) && value ? '••••' : value}</td>)}</tr>)}</tbody>
+            </table>
+          </div>
+          <p>{rowUnit(keys)} · 全件（保管済みを含む）{keys.length>1 && ' · 未連携も別行で出力'}</p>
+        </>}
+        <button className="btn btn-main export-download" onClick={handleExport} disabled={exporting || !count || (isCsv && !preview)}>
           {exporting ? '作成中…' : isCsv ? 'CSVをダウンロード' : 'JSONをダウンロード'}
         </button>
       </section>
-      <div className="card export-tools">
-        <h3>定型の出力</h3>
+      <details className="card export-tools">
+        <summary>その他の出力・バックアップ</summary>
         {billingRuntimeEnabled && <button className="btn btn-sub" disabled={exporting} onClick={handleUnitCsv}>各回の請求CSVをダウンロード</button>}
         <button className="btn btn-sub" disabled={exporting} onClick={handleExportKingaku}>金額確認CSV（契約の費目別）</button>
         <p>金額確認は契約条件の集計です。自社の請求対象外も含みます。</p>
@@ -1050,7 +1083,7 @@ export function CsvImport({ onReload }: Props) {
           <input ref={restoreFileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleRestoreFile} />
         {hasSupabaseEnv && <div style={{ fontSize: 11, color: '#b45309', marginTop: 8 }}>{RESTORE_DISABLED_MESSAGE}</div>}
         </details>
-      </div>
+      </details>
 
       {/* 復元プレビュー */}
       {restorePreview && (

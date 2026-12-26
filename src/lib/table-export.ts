@@ -1,3 +1,5 @@
+import { billingUnitFromStorage } from './billing-unit-storage'
+import { billingUnitStatusLabel, resolveUnitAmount } from './billing-unit'
 import type { ExportData } from './actions'
 import { EXPORT_FIELD_DEFS } from './export-fields'
 import { customerDisplayName } from './customer-search'
@@ -5,31 +7,30 @@ import { customerDisplayName } from './customer-search'
 type Row = Record<string, unknown>
 type Records = Partial<Record<string, Row>>
 type Selection = Record<string, Record<string, boolean>>
-type Target = { label: string; scope: string; columns: Record<string, string[]> }
-const plant = ['plant_display', 'grid_id', 'id', 'archive_status']
-const owner = ['display_name']
-const agreement = ['id', 'archive_status', 'maintenance_start_date', 'billing_method', 'plan_weeding', 'plan_inspection']
-export const targets: Record<string, Target> = {
-  projects: { label: '発電所', scope: '発電所ごとに1行', columns: {
-    projects: [...plant, 'site_prefecture', 'site_address', 'google_coordinates', 'power_supply_start_date'], customers: owner } },
-  customers: { label: '顧客', scope: '顧客ごとに1行', columns: {
-    customers: [...owner, 'id', 'phone', 'email', 'postal_code', 'address'] } },
-  contracts: { label: '契約', scope: '契約ごとに1行', columns: { contracts: [...agreement, 'project_id'], projects: plant, customers: owner } },
-  combined: { label: '発電所・顧客・契約', scope: '契約ごとに1行。契約のない発電所、発電所のない顧客も各1行', columns: {
-    projects: [...plant, 'site_address'], customers: [...owner, 'id'], contracts: [...agreement, 'project_id'] } },
-  prospects: { label: '見込み', scope: '見込みごとに1行。購入候補と現在の所有者は別の列に表示', columns: {
-    prospects: ['id','candidate_display','project_name','apply_status','contract_status','loan_company'], projects: plant, customers: owner } },
-  maintenance_responses: { label: '保守対応', scope: '対応ごとに1行', columns: {
-    maintenance_responses: ['response_no','inquiry_date','status','situation','response_content'], projects: plant, customers: owner } },
-  periodic_maintenance: { label: '定期保守', scope: '保守記録ごとに1行', columns: {
-    periodic_maintenance: ['record_date','work_type','content','status'], projects: plant, customers: owner } },
-  annual_records: { label: '請求記録', scope: '請求記録ごとに1行', columns: {
-    annual_records: ['year','billing_date','received_date','status'], contracts: ['id'], projects: plant, customers: owner } },
+export const targets: Record<string, {label: string; fields: string[]}> = {
+  projects: {label:'発電所', fields:['plant_display','grid_id','site_address','archive_status']},
+  customers: {label:'顧客', fields:['display_name','phone']},
+  contracts: {label:'契約', fields:['id','maintenance_start_date','billing_method','archive_status']},
+  billing_units: {label:'請求', fields:['recipient','scheduled','status','amount','basis']},
+  annual_records: {label:'請求記録', fields:['year','billing_date','received_date','status']},
+  maintenance_responses: {label:'保守対応', fields:['response_no','inquiry_date','status','situation']},
+  periodic_maintenance: {label:'定期保守', fields:['record_date','work_type','content']},
+  prospects: {label:'見込み', fields:['candidate_display','project_name','apply_status','contract_status']},
+}
+const billFields = Object.entries({
+  recipient:'請求先', scheduled:'予定日', status:'請求状況', amount:'金額（税込）', basis:'金額区分',
+  issued:'発行日', received:'入金日', method:'請求方法', year:'対象年', round:'対象回', id:'請求回ID',
+  start:'保守期間開始', end:'保守期間終了',
+}).map(([key,label])=>({key,label}))
+
+export function defaults(keys: string[]): Selection {
+  return Object.fromEntries(keys.map(k=>[k,Object.fromEntries(targets[k].fields.map(f=>[f,true]))]))
 }
 
-// CSV-only display columns are explicit choices. Keep the JSON allowlist unchanged.
-export function csvTables(target: string) {
-  return Object.keys(targets[target].columns).map(key => {
+// Computed display fields are opt-in. Never expand the JSON allowlist.
+export function csvTables(keys: string[]) {
+  return keys.map(key => {
+    if (key === 'billing_units') return { key, label: targets[key].label, fields: billFields }
     const table = EXPORT_FIELD_DEFS.find(t => t.key === key)!
     const fields = table.fields.map(f => {
       if (f.key === 'id') return { ...f, label: table.label + 'ID' }
@@ -47,20 +48,15 @@ export function csvTables(target: string) {
     if (key === 'projects') fields.unshift({ key: 'plant_display', label: '発電所名' })
     if (key === 'prospects') fields.unshift({ key: 'candidate_display', label: '見込み顧客名' })
     if (key === 'customers') fields.unshift({ key: 'display_name', label:
-      ['customers','projects'].includes(target) ? '顧客名' : '現在の所有者名' })
+      keys.some(k=>['prospects','billing_units','annual_records','contracts'].includes(k)) ? '顧客名（発電所の現所有者）' : '顧客名' })
     return { ...table, fields }
   })
 }
 
-export function defaults(target: string): Selection {
-  return Object.fromEntries(Object.entries(targets[target].columns).map(([key, fields]) =>
-    [key, Object.fromEntries(fields.map(f => [f, true]))]))
-}
-
-export function columnsFor(target: string, selection: Selection) {
-  const columns = csvTables(target).flatMap(t => t.fields.filter(f => selection[t.key]?.[f.key] === true)
+export function columnsFor(keys: string[], selection: Selection) {
+  const columns = csvTables(keys).flatMap(t => t.fields.filter(f => selection[t.key]?.[f.key] === true)
     .map(f => ({ ...f, table: t.key, group: t.label })))
-  const priority = ['plant_display', 'grid_id', 'display_name', 'candidate_display']
+  const priority = ['plant_display', 'grid_id', 'site_address', 'display_name', 'phone', 'candidate_display']
   const rank = (key: string) => priority.includes(key) ? priority.indexOf(key) : priority.length
   return columns.sort((a,b) => rank(a.key) - rank(b.key)).map(c => ({
     ...c, label: columns.some(other => other !== c && other.label === c.label) ? c.group + 'の' + c.label : c.label,
@@ -77,39 +73,72 @@ function index(rows: Row[]) {
   return map
 }
 
-function records(data: ExportData, target: string): Records[] {
-  for (const key of Object.keys(targets[target].columns)) {
-    if (!Array.isArray(data[key as keyof ExportData])) throw Error('対象データを取得できませんでした。')
+type Source = ExportData & { billing_units?: Row[] }
+const details = ['billing_units','annual_records','maintenance_responses','periodic_maintenance','prospects']
+export function rowUnit(keys: string[]) {
+  const types = keys.filter(k=>details.includes(k) || k === 'contracts')
+  if (types.length > 1) return '種類別に1件1行'
+  if (types[0] === 'billing_units') return '保存済みの請求ごとに1行'
+  return (targets[types[0] ?? keys[0]]?.label ?? '') + 'ごとに1行'
+}
+
+// Emit each independent detail once. Only the stored contract ID can attach a bill
+// to a contract. Never pair sibling histories by project, name, position or date.
+function records(data: Source, keys: string[]) {
+  const has = (key:string) => keys.includes(key)
+  if (has('annual_records') && data.version === 2) throw Error('各回の請求CSVをご利用ください。')
+  for (const key of keys) {
+    if (!Array.isArray(data[key as keyof Source])) throw Error('対象データを取得できませんでした。')
   }
-  if (target === 'customers') return data.customers.map(customers => ({ customers }))
   const owners = index(data.customers)
-  const plantRow = (projects?: Row) => ({ projects, customers: owners.get(projects?.customer_id) })
-  if (target === 'projects') return data.projects.map(plantRow)
   const plants = index(data.projects)
-  const contractRow = (contracts?: Row) => ({ contracts, ...plantRow(plants.get(contracts?.project_id)) })
-  if (target === 'contracts') return data.contracts.map(contractRow)
-  if (target === 'combined') {
-    const rows: Records[] = data.contracts.map(contractRow)
-    const linked = new Set(rows.map(r => r.projects))
-    for (const p of data.projects) if (!linked.has(p)) rows.push(plantRow(p))
-    const used = new Set(rows.map(r => r.customers))
-    for (const customers of data.customers) if (!used.has(customers)) rows.push({ customers })
-    return rows
+  const contracts = index(data.contracts)
+  const rows: {kind:string; record:Records}[] = []
+  const used = new Set<Row>()
+  function add(kind:string, record:Records, project?: Row, contract?: Row) {
+    const customer = owners.get(project?.customer_id)
+    if (contract) used.add(contract)
+    if (project) used.add(project)
+    if (customer) used.add(customer)
+    rows.push({kind,record:{projects:project, customers:customer, contracts:contract, ...record}})
   }
-  if (target === 'annual_records') {
-    const contracts = index(data.contracts)
-    return data.annual_records.map(r => ({ annual_records: r, ...contractRow(contracts.get(r.contract_id)) }))
+  if (has('billing_units')) for (const raw of data.billing_units!) {
+    const unit = billingUnitFromStorage(raw)
+    if (unit.removedAt) continue
+    const contract = contracts.get(raw.contract_id)
+    const recipient = owners.get(unit.recipientId)
+    const billing_units = {
+      id:unit.id, recipient:recipient ? displayName(recipient) : '請求先要確認',
+      scheduled:unit.scheduledDate, issued:unit.issuedOn, received:unit.receivedOn,
+      method:unit.method, year:unit.serviceYear, round:unit.roundLabel,
+      start:unit.periodStart, end:unit.periodEnd, status:billingUnitStatusLabel(unit), ...resolveUnitAmount(unit),
+    }
+    add('billing_units',{billing_units},plants.get(unit.projectId),
+      contract?.project_id === unit.projectId ? contract : undefined)
   }
-  if (target === 'prospects') return data.prospects.map(r => {
+  if (has('annual_records')) for (const r of data.annual_records) {
+    const contract = contracts.get(r.contract_id)
+    add('annual_records',{annual_records:r},plants.get(contract?.project_id),contract)
+  }
+  for (const key of ['maintenance_responses','periodic_maintenance'] as const) {
+    if (has(key)) for (const r of data[key]) add(key,{[key]:r},plants.get(r.project_id))
+  }
+  if (has('prospects')) for (const r of data.prospects) {
     const id = r.ownership_project_id ?? r.new_project_id
     const candidate = owners.get(r.ownership_project_id != null ? r.candidate_customer_id : r.converted_customer_id)
-    if (r.ownership_project_id != null && r.new_project_id != null && r.ownership_project_id !== r.new_project_id)
-      return { candidate, prospects: r }
-    return { candidate, prospects: r, ...plantRow(plants.get(id)) }
-  })
-  if (target !== 'periodic_maintenance' && target !== 'maintenance_responses') throw Error('出力対象を選んでください。')
-  return data[target]
-    .map(r => ({ [target]: r, ...plantRow(plants.get(r.project_id)) }))
+    const conflict = r.ownership_project_id != null && r.new_project_id != null && r.ownership_project_id !== r.new_project_id
+    add('prospects',{prospects:r,candidate},conflict ? undefined : plants.get(id))
+  }
+  if (has('contracts')) for (const c of data.contracts) {
+    if (!used.has(c)) add('contracts',{},plants.get(c.project_id),c)
+  }
+  if (has('projects')) for (const p of data.projects) {
+    if (!used.has(p)) add('projects',{},p)
+  }
+  if (has('customers')) for (const c of data.customers) {
+    if (!used.has(c)) add('customers',{customers:c})
+  }
+  return rows
 }
 
 function readable(value: unknown): string {
@@ -126,28 +155,59 @@ function displayName(r: Row) {
 }
 
 function cell(value: unknown) {
-  let text = readable(value)
-  if (typeof value !== 'number' && /^\s*[=+@\-＝＋＠－]/.test(text)) text = "'" + text
+  const text = readable(value)
+  return typeof value !== 'number' && /^\s*[=+@\-＝＋＠－]/.test(text) ? "'" + text : text
+}
+
+function quote(text: string) {
   return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text
 }
 
-export function tableCsv(data: ExportData, target: string, selection: Selection) {
-  if (data.version === 2 && target === 'annual_records') throw Error('各回の請求CSVをご利用ください。')
-  const columns = columnsFor(target, selection)
-  if (!columns.length) throw Error('列を選んでください。')
-  const lines = records(data, target).map(row => columns.map(({table, key}) => {
-    const r = row[table]
-    if (!r) return ''
-    if (key === 'archive_status') return r.archived_at == null ? '通常' : '保管済み'
-    if (key === 'display_name') return cell(displayName(r))
-    if (key === 'plant_display') return cell(r.plant_name || r.project_name)
-    if (key === 'candidate_display') {
-      if (row.candidate) return cell(displayName(row.candidate))
-      if (r.ownership_project_id != null && r.candidate_customer_id == null) return '引継ぎ先未定'
-      if (r.new_project_id != null && r.converted_customer_id == null) return '顧客未定'
-      return cell(r.customer_name)
-    }
-    return cell(r[key])
-  }).join(','))
-  return [columns.map(c => cell(c.label)).join(','), ...lines].join('\r\n')
+export function exportGrid(data: Source, keys: string[], selection: Selection, limit = Infinity) {
+  const columns = columnsFor(keys, selection)
+  if (!columns.length || keys.some(k=>!columns.some(c=>c.table===k))) throw Error('各対象から列を選んでください。')
+  const all = records(data, keys)
+  const showType = keys.length > 1 && keys.some(k=>details.includes(k))
+  const headers = columns.map(c=>c.label)
+  if (showType) headers.unshift('種類')
+  const rows = all.slice(0,limit).map(({record:row,kind}) => {
+    const cells = columns.map(({table, key}) => {
+      const r = row[table]
+      if (!r) return ''
+      if (key === 'archive_status') return r.archived_at == null ? '通常' : '保管済み'
+      if (key === 'display_name') return cell(displayName(r))
+      if (key === 'plant_display') return cell(r.plant_name || r.project_name)
+      if (key === 'candidate_display') {
+        if (row.candidate) return cell(displayName(row.candidate))
+        if (r.ownership_project_id != null && r.candidate_customer_id == null) return '引継ぎ先未定'
+        if (r.new_project_id != null && r.converted_customer_id == null) return '顧客未定'
+        return cell(r.customer_name)
+      }
+      return cell(r[key])
+    })
+    if (showType) cells.unshift(targets[kind].label)
+    return cells
+  })
+  return {headers,rows,total:all.length}
+}
+
+export function tableCsv(data: Source, keys: string[], selection: Selection) {
+  const { headers, rows } = exportGrid(data, keys, selection)
+  return [headers,...rows].map(row=>row.map(quote).join(',')).join('\r\n')
+}
+
+// Only fictional rows are used until the operator explicitly requests a live preview.
+export const exampleData: Source = {
+  version:2, exported_at:'',
+  customers:[{id:1,name:'見本 太郎',phone:'000-0000-0000'},{id:2,name:'見本 花子',phone:'000-0000-0001'}],
+  projects:['東','西'].map((name,i)=>({id:i+1,plant_name:name+'発電所',grid_id:'DEMO00000'+i,
+    customer_id:i+1,site_address:'見本町'+(i+1)+'丁目'})),
+  contracts:[1,2].map(id=>({id,project_id:id,maintenance_start_date:'2026-04-01',billing_method:'請求書'})),
+  billing_units:[1,2].map(id=>({id,project_id:id,contract_id:id,recipient_customer_id:id,collection_method:'invoice',
+    service_year:2026,round_number:1,service_month:null,scheduled_date:'2026-03-01',issued_on:null,received_on:null,
+    payment_due_on:null,revision:0,lifecycle:'planned',planned_amount:55000*id,frozen_amount:null,frozen_at:null,frozen_line_items:null})),
+  annual_records:[{year:2026,contract_id:1,status:'未発行'}],
+  maintenance_responses:[{project_id:1,response_no:'例01',status:'完了',inquiry_date:'2026-05-01',situation:'点検依頼'}],
+  periodic_maintenance:[{project_id:2,record_date:'2026-06-01',work_type:'除草',content:'敷地内'}],
+  prospects:[{ownership_project_id:1,project_name:'東発電所',apply_status:'未',contract_status:'未'}],
 }

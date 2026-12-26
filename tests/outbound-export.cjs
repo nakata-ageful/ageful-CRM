@@ -89,31 +89,48 @@ assert.equal(visible.projects[0].notes, sentinel)
 assert.equal(visible.billing_units, undefined)
 assert.equal(visible.unknown_future_table, undefined)
 
-const { tableCsv, defaults, targets, columnsFor, csvTables } = load(path.join(root, 'src/lib/table-export.ts'))
-for (const scope of Object.keys(targets)) {
+const { tableCsv, defaults, targets, columnsFor, csvTables, exampleData, exportGrid } = load(path.join(root, 'src/lib/table-export.ts'))
+for (const scope of [...Object.keys(targets).map(k=>[k]),Object.keys(targets)]) {
   const tables = csvTables(scope)
   const columns = columnsFor(scope,defaults(scope))
-  assert.equal(columns.length,Object.values(targets[scope].columns).flat().length)
+  assert.equal(columns.length,scope.flatMap(k=>targets[k].fields).length)
   const names = columnsFor(scope,Object.fromEntries(tables.map(t=>[t.key,Object.fromEntries(t.fields.map(f=>[f.key,true]))]))).map(c=>c.label)
   assert.equal(new Set(names).size,names.length,scope)
 }
-assert.throws(()=>tableCsv(example,'annual_records',defaults('annual_records')))
-assert.throws(()=>tableCsv({...example, projects:[project,project]},'combined',defaults('combined')))
-assert.throws(()=>tableCsv({...example, contracts:null},'combined',defaults('combined')))
-assert.throws(()=>tableCsv(example,'projects',{projects:{internal:true}}))
-assert.equal(tableCsv(example,'projects',{projects:{grid_id:true}}),'設備ID\r\nAA00123D24')
-assert.equal(tableCsv({...example,projects:[]},'projects',{projects:{grid_id:true}}),'設備ID')
-assert.equal(tableCsv({...example,projects:[{notes:'  =1+1'}]},'projects',{projects:{notes:true}}),"備考\r\n'  =1+1")
-assert.equal(tableCsv({...example,prospects:[{apply_tasks:{確認:true,申込:false}}]},'prospects',
+assert.throws(()=>tableCsv(example,['annual_records'],defaults(['annual_records'])))
+assert.throws(()=>tableCsv({...example, projects:[project,project]},['projects','contracts'],defaults(['projects','contracts'])))
+assert.throws(()=>tableCsv({...example, contracts:null},['projects','contracts'],defaults(['projects','contracts'])))
+assert.throws(()=>tableCsv(example,['projects'],{projects:{internal:true}}))
+assert.equal(tableCsv(example,['projects'],{projects:{grid_id:true}}),'設備ID\r\nAA00123D24')
+assert.equal(tableCsv({...example,projects:[]},['projects'],{projects:{grid_id:true}}),'設備ID')
+assert.equal(tableCsv({...example,projects:[{notes:'  =1+1'}]},['projects'],{projects:{notes:true}}),"備考\r\n'  =1+1")
+assert.equal(tableCsv({...example,prospects:[{apply_tasks:{確認:true,申込:false}}]},['prospects'],
   {prospects:{apply_tasks:true}}).split('\r\n')[1], '確認：はい、申込：いいえ')
 assert.equal(tableCsv({...example,version:1,contracts:[{id:10,project_id:123}],annual_records:[{contract_id:10,year:2026}]},
-  'annual_records',{projects:{grid_id:true},annual_records:{year:true}}),'設備ID,年度\r\nAA00123D24,2026')
+  ['projects','annual_records'],{projects:{grid_id:true},annual_records:{year:true}}),'種類,設備ID,年度\r\n請求記録,AA00123D24,2026')
+const groups = Object.keys(targets).filter(k=>k!=='annual_records')
+for (let mask=1;mask<2**groups.length;mask++) {
+  const keys = groups.filter((k,i)=>mask & (1<<i))
+  const grid = exportGrid(exampleData,keys,defaults(keys))
+  assert.equal(new Set(grid.headers).size,grid.headers.length)
+  assert.ok(grid.rows.every(row=>row.length===grid.headers.length))
+  if(keys.includes('billing_units')) {
+    const amounts=grid.rows.map(r=>r[grid.headers.indexOf('金額（税込）')]).filter(Boolean)
+    assert.equal(amounts.join(','),'55000,110000')
+  }
+}
+const mismatch = {...exampleData,billing_units:[{...exampleData.billing_units[0],contract_id:2}]}
+const billKeys=['billing_units','contracts']
+const grid=exportGrid(mismatch,billKeys,defaults(billKeys))
+assert.equal(grid.rows[0][grid.headers.indexOf('契約ID')],'')
+assert.equal(grid.total,3)
+assert.throws(()=>exportGrid(exampleData,['customers','projects'],defaults(['customers'])))
 function buttons(node) {
   if (Array.isArray(node)) return node.flatMap(buttons)
   if (!node?.props) return []
   return [...(node.type === 'button' ? [node] : []), ...buttons(node.props.children)]
 }
-async function download(label, kind = 'json', scope = 'combined') {
+async function download(label, kind = 'json', scope = ['projects','contracts']) {
   blob = null; slot = 0; format = kind; target = scope
   selection = { projects: { grid_id: true, internal: true }, contracts: { plan_weeding: true } }
   const button = buttons(CsvImport({ onReload: denied })).find(b => String(b.props.children).includes(label))
@@ -127,7 +144,7 @@ async function download(label, kind = 'json', scope = 'combined') {
   assert.deepEqual(JSON.parse(await download(label)), {
     version: 2, exported_at: example.exported_at, projects: [{ grid_id: 'AA00123D24' }], contracts: [{ plan_weeding: '年2回' }],
   })
-  for (const scope of ['contracts', 'combined']) {
+  for (const scope of [['contracts','projects'], ['projects','contracts']]) {
     const csv = await download('CSVをダウンロード', 'csv', scope)
     assert.equal(csv, '設備ID,除草プラン\r\nAA00123D24,年2回')
     assert.ok(csv.includes('AA00123D24') && csv.includes('年2回') && !csv.includes(sentinel))

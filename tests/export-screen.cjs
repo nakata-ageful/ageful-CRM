@@ -21,6 +21,9 @@ const fixture = {
     {id:22,project_id:11,plan_weeding:'年1回', archived_at:'2026-12-01'},
     {id:23,project_id:99},
   ],
+  billing_units:[1,2].map(id=>({id,project_id:11,contract_id:21,recipient_customer_id:3,collection_method:'invoice',
+    service_year:2026,round_number:id,service_month:null,scheduled_date:'2026-03-01',issued_on:null,received_on:null,
+    payment_due_on:null,revision:0,lifecycle:'planned',planned_amount:55000*id,frozen_amount:null,frozen_at:null,frozen_line_items:null})),
   prospects: [{id:31,ownership_project_id:11,candidate_customer_id:3},{id:32,ownership_project_id:12}],
   maintenance_responses:[{project_id:11,response_no:'R1'},{project_id:11,response_no:'R2'},{project_id:null,response_no:'R3'}],
   periodic_maintenance:[{project_id:12,content:'点検'}],
@@ -52,22 +55,34 @@ const fixture = {
       await panel.waitFor({timeout:10000}).catch(async e=>{console.log(errors,(await page.locator('body').innerText()).slice(0,180));throw e})
       const button=panel.getByRole('button',{name:'CSVをダウンロード',exact:true})
       await button.waitFor()
-      for(const [id,label] of Object.entries({projects:'発電所',combined:'発電所・顧客・契約',customers:'顧客',contracts:'契約',prospects:'見込み',maintenance:'保守対応',periodic:'定期保守'})){
-        if(id!=='projects')await panel.getByRole('button',{name:label,exact:true}).click()
-        assert.equal(await panel.getByRole('button',{name:label,exact:true}).getAttribute('aria-pressed'),'true')
+      const groups = panel.locator('.export-targets').getByRole('checkbox')
+      const labels = await panel.locator('.export-targets label').allTextContents()
+      assert.equal(labels.length,7)
+      for(const box of await groups.all()) await box.uncheck()
+      assert.ok(await button.isDisabled())
+      for(const [id,wanted] of Object.entries({
+        projects:['発電所','顧客'], combined:['発電所','顧客','契約'], customers:['顧客'], contracts:['契約'],
+        prospects:['発電所','顧客','見込み'],maintenance:['発電所','保守対応'],billing:['発電所','顧客','契約','請求'],
+        all:labels,periodic:['発電所','定期保守'],
+      })){
+        for(const [i,label] of labels.entries()) await groups.nth(i).setChecked(wanted.includes(label))
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
         if(id==='projects'||id==='combined')await page.screenshot({path:path.join(output,id+width+'.png'),animations:"disabled",fullPage:true})
+        await panel.getByRole('button',{name:'実データで確認'}).click()
+        await panel.getByRole('button',{name:'見本に戻す'}).waitFor({timeout:2500})
+        const displayed=await panel.locator('tr').evaluateAll(tr=>tr.map(r=>Array.from(r.cells,c=>c.textContent)))
+        fs.writeFileSync(path.join(output,id+width+'.json'),JSON.stringify(displayed))
         const [dl]=await Promise.all([page.waitForEvent('download',{timeout:5000}),button.click()])
         await dl.saveAs(path.join(output,id+width+'.csv'))
       }
       await panel.locator('.export-fields summary').click()
-      await panel.getByPlaceholder(/項目名で検索/).fill('設備ID')
+      await panel.getByPlaceholder(/項目を検索/).fill('設備ID')
       await panel.getByLabel('設備ID',{exact:true}).uncheck()
       const [filtered]=await Promise.all([page.waitForEvent('download'),button.click()])
       assert.ok(!fs.readFileSync(await filtered.path(),'utf8').includes('XX12345678'))
-      await panel.locator('select').selectOption('json')
+      await panel.getByRole('button',{name:'JSONに切替'}).click()
       assert.ok(await panel.getByRole('button',{name:'JSONをダウンロード'}).isDisabled())
-      await panel.getByPlaceholder(/項目名で検索/).fill('設備ID')
+      await panel.getByPlaceholder(/項目を検索/).fill('設備ID')
       await panel.getByLabel('発電所の表示中の列をすべて選択').check()
       const [dl]=await Promise.all([page.waitForEvent('download'),panel.getByRole('button',{name:'JSONをダウンロード'}).click()])
       assert.deepEqual(JSON.parse(fs.readFileSync(await dl.path(),'utf8')).projects,[{grid_id:'XX12345678'},{grid_id:'YY12345678'},{}])

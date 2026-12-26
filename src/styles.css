@@ -1048,21 +1048,34 @@ input[type="number"] {
 .export-panel h3, .export-tools h3 { font-size: 16px; margin: 0 0 12px; }
 .export-line, .export-targets { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .export-line { justify-content: space-between; padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid #e2e8f0; }
-.export-targets button, .export-line select {
+.export-targets label {
   font: inherit; font-size: 14px; border-radius: 8px; padding: 10px 14px;
   color: #334155; border: 1px solid #cbd5e1; background: white; cursor: pointer;
 }
-.export-targets button[aria-pressed=true] { background: #e0f2fe; color: #075985; border-color: #0284c7; font-weight: 700; }
+.export-targets label:has(:checked) { background: #e0f2fe; color: #075985; border-color: #0284c7; font-weight: 700; }
 .export-panel p, .export-tools p { font-size: 14px; color: #475569; margin: 12px 0; line-height: 1.6; }
-.export-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 1px; border: 1px solid #dbe4ee; background: #dbe4ee; border-radius: 8px; overflow: hidden; }
-.export-head span { background: #f8fafc; font-size: 14px; padding: 10px; color: #334155; }
+.export-choices { margin: 0; padding: 0; min-width: 0; border: 0; }
+.export-targets label { display: flex; align-items: center; gap: 7px; }
+.export-targets input, .export-fields input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: #0369a1; }
+.export-panel small { font-size: 13px; color: #64748b; font-weight: normal; }
+.export-link { cursor: pointer; font: inherit; font-size: 14px; color: #03648e; border: 0; background: none; padding: 6px 0; }
+.export-link:hover { text-decoration: underline; }
+.export-preview-title { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 14px; }
+.export-scroll { overflow: auto; border: 1px solid #dbe4ee; border-radius: 8px; }
+.export-scroll table { width: max-content; min-width: 100%; table-layout: auto; }
+.export-scroll th, .export-scroll td { font-size: 14px; white-space: pre; text-align: left; padding: 10px 14px; border-right: 1px solid #e2e8f0; }
+.export-scroll th { background: #eef5fa; color: #334155; }
+.export-scroll td { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.export-scroll tr:last-child td { border-bottom: none; }
+.export-tools, .export-import { padding-top: 4px; padding-bottom: 4px; }
 .export-panel summary, .export-tools summary, .export-import summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 14px 0; color: #03648e; }
 .export-tools details { border-top: 1px solid #e2e8f0; }
 .export-tools .btn { margin: 0 8px 6px 0; white-space: normal; max-width: 100%; }
 .export-download { margin-top: 6px; }
 @media (max-width: 620px) {
   .export-targets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-  .export-targets button { padding: 10px 2px; }
+  .export-targets label { padding: 9px 10px; }
   .export-download { width: 100%; }
-  .export-head { grid-template-columns: repeat(2, 1fr); }
+  .export-panel h2 { font-size: 17px; }
+  .export-scroll th, .export-scroll td { padding: 8px 10px; }
 }

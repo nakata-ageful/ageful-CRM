@@ -27,6 +27,10 @@ try{
   await db.exec(`create table ageful_migration_target(project_ref text);insert into ageful_migration_target values('ufawaiddntqqbjhycbxn');
     insert into customers(id,name) values(1,'A'),(2,'B'),(3,'C'),(4,'未定');
     insert into projects(id,customer_id,project_name,plant_name) values(1,1,'架空発電所','架空発電所'),(2,4,'既存未定の発電所','既存未定の発電所');
+    update projects set latitude=35.1,longitude=135.1,grid_id='TEST-ONLY' where id=1;
+    insert into attachments(customer_id,file_name,file_url,file_type) values(1,'sample.jpg','local-only','image');
+    insert into maintenance_responses(project_id,situation) values(1,'架空の作業');
+    insert into periodic_maintenance(project_id,record_date) values(1,'2025-12-01');
     insert into contracts(id,project_id,billing_method,annual_maintenance_inc) values(1,1,'請求書',165000);
     insert into prospects(id,customer_name,project_name,converted_customer_id) values(100,'未定','既存未定の発電所',4);
     select setval(pg_get_serial_sequence('prospects','id'),100);
@@ -47,7 +51,27 @@ try{
   assert.equal((await one('customers',2)).company_name_kana,'ビー')
   const facts=await rows('billing_units'),legacy=await one('prospects',100),oldProject=await one('projects',2),oldCustomers=await rows('customers')
   await db.exec(read('migrations/20261015025017_ownership_workflow.sql'))
-  const initial=await snap(),startKey=key(),startRequest={action:'ownership_workflow',value:{action:'start',value:{projectId:1,project:await one('projects',1),customerId:null,reason:'未定で募集'}}}
+  const migration=read('migrations/20261214090000_one_open_transfer.sql')
+  const prior=await snap()
+  const archiveTables=['attachments','maintenance_responses','periodic_maintenance']
+  const archive=await Promise.all(archiveTables.map(rows))
+  const oldIds=[]
+  for(const customerId of [null,3])oldIds.push((await workflow('start',{customerId})).rows[0].value.prospectId)
+  await assert.rejects(db.exec(migration),/重複/)
+  await db.exec('rollback')
+  for(const prospectId of oldIds)await workflow('cancel',{prospectId,prospect:await one('prospects',prospectId)})
+  for(const table of ['projects','contracts','billing_units'])assert.deepEqual(await rows(table),prior[table])
+  const beforeMigration=await snap()
+  await db.exec(migration)
+  assert.deepEqual(await snap(),beforeMigration)
+  await assert.rejects(workflow('start',{customerId:1}),/現在と別/)
+  const concurrent=await Promise.allSettled([workflow('start',{customerId:3}),workflow('start',{customerId:null})])
+  assert.equal(concurrent.filter(result=>result.status==='fulfilled').length,1)
+  const active=(await rows('prospects')).filter(p=>p.ownership_state==='open')
+  assert.equal(active.length,1)
+  await workflow('cancel',{prospectId:active[0].id,prospect:active[0]})
+  assert.deepEqual(await rows('projects'),prior.projects)
+  const startKey=key(),startRequest={action:'ownership_workflow',value:{action:'start',value:{projectId:1,project:await one('projects',1),customerId:null,reason:'未定で募集'}}}
   const first=(await write(startKey,startRequest)).rows[0].value.prospectId
   assert.equal((await one('prospects',first)).converted_customer_id,null)
   assert.equal((await one('projects',1)).customer_id,1)
@@ -61,11 +85,10 @@ try{
   await workflow('candidate',{prospectId:first,prospect:await one('prospects',first),customerId:2})
   assert.equal((await one('prospects',first)).candidate_customer_id,2)
   assert.equal((await one('projects',1)).customer_id,1)
-  await workflow('start',{customerId:3})
-  const undecided=(await workflow('start',{customerId:null})).rows[0].value.prospectId
-  await assert.rejects(workflow('candidate',{prospectId:undecided,prospect:await one('prospects',undecided),customerId:2}),/登録済み/)
-  await workflow('cancel',{prospectId:undecided,prospect:await one('prospects',undecided)})
-  assert.equal((await one('projects',1)).customer_id,1,'Cancelling a candidate never changes owner')
+  for(const customerId of [3,null])await assert.rejects(workflow('start',{customerId}),{code:'P0001',message:/登録済み/})
+  assert.equal((await rows('prospects')).filter(p=>p.ownership_state==='open').length,1)
+  assert.deepEqual(await rows('contracts'),prior.contracts)
+  assert.deepEqual(await rows('billing_units'),prior.billing_units)
   const snapshotBeforeFailure=await snap()
   await db.exec(`create function fail_workflow() returns trigger language plpgsql as $$begin raise exception 'audit failure';end$$;
     create trigger fail before insert on ownership_workflow_events for each row execute function fail_workflow()`)
@@ -80,15 +103,15 @@ try{
   await assert.rejects(db.exec("update projects set owner_unconfirmed_on='2026-01-02' where id=1"),/専用/)
   assert.equal(unknown.owner_unconfirmed_on,'2026-01-01');assert.equal((await rows('billing_recipient_plans')).filter(p=>!p.retired_at).length,0)
   assert.deepEqual(await rows('billing_units'),facts,'Unknown owner keeps every actual and planned invoice unchanged')
-  const cCandidate=(await rows('prospects')).find(p=>p.candidate_customer_id===3)
-  await workflow('cancel',{prospectId:cCandidate.id,prospect:cCandidate})
+  await workflow('cancel',{prospectId:first,prospect:await one('prospects',first)})
   assert.equal((await one('projects',1)).customer_id,null,'Cancellation cannot restore an ended A owner')
+  const restarted=(await workflow('start',{customerId:2})).rows[0].value.prospectId
   const unknownSnapshot=await snap();await write(unknownKey,unknownRequest);assert.deepEqual(await snap(),unknownSnapshot)
   const preservedChoices=facts.filter(u=>u.lifecycle==='planned').map(u=>({unitId:String(u.id),expectedRevision:u.revision,recipientId:u.recipient_customer_id,
     method:u.collection_method==='invoice'?'請求書':'口座振替',scheduledDate:u.scheduled_date,plannedAmount:u.planned_amount,periodStart:u.period_start,periodEnd:u.period_end,note:u.plan_note}))
   const contract=await one('contracts',1),transfer={project:unknown,contract,newOwner:2,futureRecipient:2,date:'2026-01-02',fields:{contract:{}},choices:preservedChoices,reason:'Bへ引継ぎ',procedureConfirmed:true}
   await assert.rejects(write(key(),{action:'transfer',value:transfer}),/見込み管理/)
-  const completeKey=key(),completeRequest={action:'ownership_workflow',value:{action:'complete',value:{projectId:1,project:unknown,reason:'Bへ引継ぎ',prospectId:first,prospect:await one('prospects',first),transfer}}}
+  const completeKey=key(),completeRequest={action:'ownership_workflow',value:{action:'complete',value:{projectId:1,project:unknown,reason:'Bへ引継ぎ',prospectId:restarted,prospect:await one('prospects',restarted),transfer}}}
   const completeBefore=await snap()
   await db.exec('create trigger fail before insert on ownership_workflow_events for each row execute function fail_workflow()')
   await assert.rejects(write(completeKey,completeRequest),/audit failure/)
@@ -97,7 +120,7 @@ try{
   await write(completeKey,completeRequest)
   const completeAfter=await snap();await write(completeKey,completeRequest);assert.deepEqual(await snap(),completeAfter,'Completion replay is stable')
   assert.equal((await one('projects',1)).customer_id,2);assert.equal((await one('projects',1)).owner_unconfirmed_on,null)
-  assert.equal((await one('prospects',first)).ownership_state,'completed')
+  assert.equal((await one('prospects',restarted)).ownership_state,'completed')
   assert.equal((await rows('prospects')).filter(p=>p.ownership_state==='open').length,0)
   const afterUnits=await rows('billing_units')
   assert.deepEqual(afterUnits.find(u=>u.lifecycle==='received'),facts.find(u=>u.lifecycle==='received'),'A past actual remains exactly unchanged')
@@ -112,6 +135,21 @@ try{
   const backup=(await db.query('select billing_runtime_backup() value')).rows[0].value
   assert.equal(backup.ownership_workflow_events.length,publicSnapshot.ownership_workflow_events.length)
   assert.equal(backup.billing_units.length,2);assert.equal(backup.version,2)
+  // Confirm a named transfer with no gap, after another completed transfer.
+  const next=(await workflow('start',{customerId:null})).rows[0].value.prospectId
+  await workflow('candidate',{prospectId:next,prospect:await one('prospects',next),customerId:3})
+  const current=await one('projects',1)
+  assert.equal(current.customer_id,2)
+  const nextChoices=preservedChoices.map(c=>({...c,expectedRevision:afterUnits.find(u=>String(u.id)===c.unitId).revision}))
+  await workflow('complete',{prospectId:next,prospect:await one('prospects',next),transfer:{...transfer,project:current,
+    contract:await one('contracts',1),date:'2026-02-01',newOwner:3,futureRecipient:3,choices:nextChoices}})
+  assert.equal((await one('projects',1)).customer_id,3)
+  assert.equal((await one('prospects',next)).ownership_state,'completed')
+  assert.equal((await rows('ownership_transfers')).length,2)
+  assert.equal((await rows('contracts')).length,1)
+  assert.deepEqual((await rows('billing_units')).find(u=>u.lifecycle==='received'),facts.find(u=>u.lifecycle==='received'))
+  assert.deepEqual(await Promise.all(archiveTables.map(rows)),archive)
+  for(const k of ['latitude','longitude','grid_id'])assert.equal((await one('projects',1))[k],prior.projects.find(p=>p.id===1)[k])
   await db.exec("set test.actor='22222222-2222-4222-8222-222222222222'")
   await assert.rejects(workflow('start',{customerId:null}),/利用権限/)
   assert.equal((await db.query("select has_function_privilege('anon','ownership_workflow_write(uuid,jsonb)','execute') allowed")).rows[0].allowed,false)

@@ -188,6 +188,8 @@ try{
  assert.equal(archivedBackup.projects.find(p=>p.id===125).canonical_project_id,124)
  assert.deepEqual(await rows('billing_units'),afterRelink.billing_units,'Archive never changes actual invoices')
  const workflowWrite=async(action,value)=>db.transaction(async tx=>{await tx.exec('set local role authenticated');return tx.query('select billing_runtime_write($1,$2::jsonb)',[key(),JSON.stringify({action:'ownership_workflow',value:{action,value}})])})
+ await db.exec(read('migrations/20261214090000_one_open_transfer.sql'))
+ await assert.rejects(workflowWrite('start',{projectId:124,project:await one('projects',124),customerId:2,reason:'別候補の追加'}),{code:'P0001',message:/登録済み/})
  await workflowWrite('candidate',{projectId:124,project:await one('projects',124),prospectId:52,prospect:await one('prospects',52),customerId:2,reason:'実行経路の合成確認'})
  const archived99=await one('contracts',99),archived100=await one('contracts',100),archived101=await one('contracts',101)
  const transferProject=await one('projects',124),transferContract=await one('contracts',98)

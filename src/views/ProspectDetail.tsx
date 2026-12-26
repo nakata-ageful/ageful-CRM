@@ -283,13 +283,14 @@ export function ProspectDetailView({
   onBack,
   onViewCustomer,
   onViewProject,
-  onViewExistingProject,customers=[],onOwnershipAction,onOwnershipComplete,onCreateCustomer,onReloadCustomers,
+  ownerName,onViewExistingProject,customers=[],onOwnershipAction,onOwnershipComplete,onCreateCustomer,onReloadCustomers,
   pendingCustomerInput,onPendingCustomerChange,onLoadOwnershipProject,onSetNewCustomer,
 }: {
   prospect: Prospect
   onBack: () => void
   onViewCustomer: (customerId: number) => void
   onViewProject: (customerId: number) => void
+  ownerName?:string
   onViewExistingProject?:(projectId:number)=>void
   customers?:readonly Customer[]
   onOwnershipAction?:(p:Prospect,action:'candidate'|'cancel',customerId:number|null)=>Promise<Prospect>
@@ -361,6 +362,7 @@ export function ProspectDetailView({
       </section>}
       {isOwnershipProspect(p)&&<section className="card">
         <h3>既存発電所の引継ぎ：{ownershipProspectLabel(p)}</h3>
+        {p.ownership_state==='open'&&<p>現在の所有者：{ownerName||'未確認'}（確定するまで変更されません）</p>}
         <p>引継ぎ先：{p.candidate_customer_id?displayCustomer.name:'未定'}</p>
         <div className="management-action-grid">
           {onViewExistingProject&&<button type="button" className="btn btn-sub" onClick={()=>onViewExistingProject(p.ownership_project_id!)}>発電所詳細へ</button>}
@@ -372,7 +374,7 @@ export function ProspectDetailView({
             <button type="button" className="btn btn-sub" disabled={saving} onClick={async()=>{
               if(!confirm('この候補の引継ぎを取りやめますか？ 現在の所有者・保守・請求は変えず、記録を残します。'))return
               setSaving(true);setError('');try{setP(await onOwnershipAction(p,'cancel',null))}catch(e){setError(errorDetail(e)||formErrorText(e))}finally{setSaving(false)}
-            }}>この候補を取り下げる</button>
+            }}>不成立として取り下げる</button>
           </>}
         </div>
         {candidateOpen&&candidateProject&&onOwnershipAction&&onCreateCustomer&&onReloadCustomers&&<Modal title="引継ぎ先を設定" width={760} closeDisabled={candidateBusy} onClose={()=>setCandidateOpen(false)}>
@@ -384,7 +386,7 @@ export function ProspectDetailView({
       </section>}
 
       {/* 金額カード */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,max(160px,23%)),1fr))', gap: 12 }}>
         {([
           { label: '設備代', key: 'equipment' as const, value: p.equipment },
           { label: '土地代', key: 'land_cost' as const, value: p.land_cost },
@@ -399,7 +401,7 @@ export function ProspectDetailView({
                   type="text"
                   inputMode="numeric"
                   className="form-input"
-                  style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', width: '100%', padding: '2px 6px', textAlign: 'right' }}
+                  style={{ minWidth: 0, fontSize: 16, fontWeight: 800, color: '#0f172a', width: '100%', padding: '2px 6px', textAlign: 'right' }}
                   value={value != null ? fmtNum(value) : ''}
                   onChange={e => {
                     const raw = e.target.value.replace(/,/g, '')
@@ -423,7 +425,7 @@ export function ProspectDetailView({
       {/* 基本情報 */}
       <div className="card">
         <div className="section-title">基本情報</div>
-        <div className="info-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+        <div className="info-grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,max(214px,30%)),1fr))' }}>
           {/* 1行目: 顧客名 / フリガナ / 発電所名 */}
           {displayCustomer.corporate&&<div className="info-field"><span>顧客名（会社名）</span><input type="text" className="form-input" style={{marginTop:4}} value={displayCustomer.name} readOnly/></div>}
           <div className="info-field">
@@ -447,12 +449,14 @@ export function ProspectDetailView({
           </div>
           <div className="info-field">
             <span>発電所名</span>
-            <input
+            {p.ownership_project_id&&onViewExistingProject
+              ?<button type="button" className="link-btn" onClick={()=>onViewExistingProject(p.ownership_project_id!)}>{p.project_name}</button>
+              :<input
               type="text" className="form-input" style={{ marginTop: 4 }}
               value={p.project_name}
               readOnly={isOwnershipProspect(p)||p.new_project_id!=null}
               onChange={e => save({ project_name: e.target.value })}
-            />
+            />}
           </div>
           {/* 2行目: 信販利用 / 販売会社 / 紹介者 */}
           <div className="info-field">
@@ -492,7 +496,7 @@ export function ProspectDetailView({
       {/* 日付情報 */}
       <div className="card">
         <div className="section-title">日付</div>
-        <div className="info-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+        <div className="info-grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,max(214px,30%)),1fr))' }}>
           <div className="info-field">
             <span>商談開始日</span>
             <input
@@ -545,7 +549,7 @@ export function ProspectDetailView({
       </div>
 
       {/* タスクパネル */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,max(340px,46%)),1fr))', gap: 16 }}>
         <TaskPanel
           title="申込"
           mode="apply"

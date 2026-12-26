@@ -35,7 +35,7 @@ export function OwnershipTransferEditor({project:initialProject,contract:initial
   const [individualPeriod,setIndividualPeriod]=useState(false),[periodStart,setPeriodStart]=useState(''),[periodEnd,setPeriodEnd]=useState('')
   const [nextMethod,setNextMethod]=useState<'invoice'|'direct_debit'>(contract.billing_method==='口座振替'?'direct_debit':'invoice')
   const [nextRecipient,setNextRecipient]=useState<'old'|'new'>('old')
-  const [creating,setCreating]=useState(!!pendingCustomerInput),[customerBusy,setCustomerBusy]=useState(false),[registrationSession,setRegistrationSession]=useState(0)
+  const [creating,setCreating]=useState(!workflow&&!!pendingCustomerInput),[customerBusy,setCustomerBusy]=useState(false),[registrationSession,setRegistrationSession]=useState(0)
   const [addedCustomers,setAddedCustomers]=useState<RegistrationCustomer[]>([]),[customerNotice,setCustomerNotice]=useState('')
   const allCustomers=[...customers.filter(c=>!addedCustomers.some(a=>a.id===c.id)),...addedCustomers]
   const oldOwner=allCustomers.find(c=>c.id===(project.customer_id??project.previous_owner_customer_id)),newOwner=allCustomers.find(c=>c.id===Number(target))
@@ -71,7 +71,7 @@ export function OwnershipTransferEditor({project:initialProject,contract:initial
       <section className="ownership-transfer-card"><h3>所有者と変更日</h3><div className="ownership-transfer-grid">
         <div className="ownership-transfer-current"><span>{project.customer_id==null?'前の所有者（現在は未確認）':'現在の所有者'}</span><strong>{customerDisplayName(oldOwner)}</strong><small>顧客ID {oldOwner.id}</small></div>
         <span className="ownership-transfer-arrow" aria-hidden="true">→</span>
-        <div><CustomerPicker label="新しい所有者" value={target} disabled={creating||customerBusy} onChange={value=>{setTarget(value);setCustomerNotice('')}} customers={allCustomers.filter(c=>c.id!==project.customer_id)} emptyLabel="顧客を選択してください"/>
+        <div><CustomerPicker label="新しい所有者" value={target} disabled={!!workflow||creating||customerBusy} onChange={value=>{setTarget(value);setCustomerNotice('')}} customers={allCustomers.filter(c=>c.id!==project.customer_id)} emptyLabel="顧客を選択してください"/>
           {onCreateCustomer&&onReloadCustomers&&<button type="button" className="btn btn-sub btn-sm ownership-new-customer-trigger" disabled={customerBusy} aria-expanded={creating} onClick={()=>setCreating(!creating)}>{creating?'登録欄を閉じる':'＋ 新規顧客を登録'}</button>}
         </div>
         <label>変更日<input className="form-input" type="date" max="9999-12-31" value={date} onChange={e=>setDate(e.target.value)}/></label>

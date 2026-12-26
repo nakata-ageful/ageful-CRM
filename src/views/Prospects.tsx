@@ -1,6 +1,6 @@
 import {FormError} from '../components/FormError'
 import { useState, useMemo, useRef } from 'react'
-import type { Prospect, ProspectApplyStatus, ProspectContractStatus, ProspectInput, Customer } from '../types'
+import type { Prospect, ProspectApplyStatus, ProspectContractStatus, ProspectInput, Customer, ProjectRow } from '../types'
 import { createProspect, deleteProspect } from '../lib/actions'
 import { fmtNum, dateInputRange } from '../lib/utils'
 import { useToast } from '../components/Toast'
@@ -33,12 +33,32 @@ function ContractBadge({ status }: { status: ProspectContractStatus }) {
   return <span className={`prospect-badge prospect-contract-${status}`}>{status}</span>
 }
 
-function AddModal({ onSave, onClose, existingCustomers, newProspectReady }: {
+type ExistingProjectProps = {
+  projects?: ProjectRow[]
+  onSelectProject?: (row:ProjectRow)=>Promise<void>
+}
+
+function AddModal({ projects=[], onSelectProject, onSave, onClose, existingCustomers, newProspectReady }: ExistingProjectProps & {
   onSave: (input: ProspectInput, operationKey: string) => Promise<void>
   onClose: () => void
   existingCustomers: ExistingCustomerOption[]
   newProspectReady?: boolean
 }) {
+  const [existingPlant,setExistingPlant]=useState(false)
+  const [query,setQuery]=useState('')
+  const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().replace(/\s/g,'')
+  const matches=existingPlant?projects.filter(row=>!row.archived_at&&normalize([
+    row.plant_name,row.project_name,row.id,row.project_no,row.company_name,row.customer_name,row.site_address,row.search_text
+  ].join(' ')).includes(normalize(query))):[]
+  async function selectPlant(row:ProjectRow){
+    if(!onSelectProject||savingRef.current)return
+    savingRef.current=true
+    setSaving(true)
+    setError('')
+    try{await onSelectProject(row)}
+    catch(e){setError(e instanceof Error?e.message:'発電所を取得できません。再度お試しください。')}
+    finally{savingRef.current=false;setSaving(false)}
+  }
   const [mode, setMode] = useState<'new' | 'existing' | 'undecided'>('new')
   const [customerType, setCustomerType] = useState<'' | 'individual' | 'corporate'>('')
   const [selectedCustomer, setSelectedCustomer] = useState('')
@@ -162,6 +182,27 @@ function AddModal({ onSave, onClose, existingCustomers, newProspectReady }: {
           {uncertain && <p role="alert">保存結果が未確認です。再読み込みや別の登録をせず、同じ内容で保存結果を確認してください。</p>}
           {checkList && <p role="alert">保存結果が未確認です。再保存せず、この画面を閉じて見込み・顧客の一覧を確認してください。</p>}
           <fieldset disabled={saving || uncertain || checkList} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+          <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:16}}>
+            {[false,true].map(existing=><button type="button" key={String(existing)} aria-pressed={existingPlant===existing}
+              className={existingPlant===existing?'btn btn-main':'btn btn-sub'}
+              onClick={()=>{setExistingPlant(existing);setError('')}}>{existing?'既存発電所':'新規発電所'}</button>)}
+          </div>
+          {existingPlant?<div>
+            <p>売りに出す発電所を選んでください。購入候補は次の画面で選べます。未定でも登録できます。</p>
+            {!onSelectProject?<p role="alert">引継ぎ機能を利用できません。画面を再読み込みしてください。</p>:<>
+              <label className="form-label">発電所名・現在の所有者・住所・案件番号で検索
+                <input className="form-input" type="search" value={query} onChange={e=>setQuery(e.target.value)}/>
+              </label>
+              <p role="status">{matches.length}件　手続き中の場合は登録済みの見込みを開きます。</p>
+              {matches.map(row=><button key={row.id} type="button" className="btn btn-sub"
+                style={{display:'block',textAlign:'left',whiteSpace:'normal',overflowWrap:'anywhere',width:'100%',height:'auto',marginBottom:8}}
+                onClick={()=>void selectPlant(row)}>
+                {row.plant_name||row.project_name}（発電所ID {row.id}）<br/>
+                現在の所有者　{row.company_name||row.customer_name||'未確認'}<br/>
+                {row.site_address||row.site_prefecture||'住所未登録'}
+              </button>)}
+            </>}
+          </div>:<>
           {/* 既存/新規/顧客未定切り替え */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
             <button
@@ -371,9 +412,10 @@ function AddModal({ onSave, onClose, existingCustomers, newProspectReady }: {
               <input className="form-input" type="date" {...dateInputRange()} value={form.lead_date} onChange={e => set('lead_date', e.target.value)} />
             </label>
           </div>
+          </>}
           </fieldset>
         </div>
-          <div className="modal-footer" style={{ position: 'static', flexShrink: 0, margin: 0, padding: '16px 24px 20px', flexWrap: 'wrap' }}>
+          {!existingPlant&&<div className="modal-footer" style={{ position: 'static', flexShrink: 0, margin: 0, padding: '16px 24px 20px', flexWrap: 'wrap' }}>
             <span role="status" style={{flexBasis:'100%',color:'#475569'}}>{saveHint}</span>
             <button className="btn btn-sub" disabled={saving || uncertain} onClick={close}>{checkList ? '閉じて一覧を確認' : 'キャンセル'}</button>
             <button className="btn btn-main" onClick={handleSave} disabled={saving || checkList || !form.project_name.trim()
@@ -384,13 +426,14 @@ function AddModal({ onSave, onClose, existingCustomers, newProspectReady }: {
               || (mode === 'new' && customerType === 'corporate' && !(form.company_name ?? '').trim())}>
               {saving ? '保存中...' : uncertain ? '同じ内容で保存結果を確認' : '保存する'}
             </button>
-          </div>
+          </div>}
       </div>
     </div>
   )
 }
 
 export function Prospects({
+  projects,onSelectProject,
   prospects,
   customers,
   onReload,
@@ -399,7 +442,7 @@ export function Prospects({
   onViewCustomer,
   onViewExistingProject,
   newProspectReady,
-}: {
+}: ExistingProjectProps & {
   prospects: Prospect[]
   customers: Customer[]
   onReload: () => void
@@ -646,7 +689,7 @@ export function Prospects({
         </div>
       </div>
 
-      {showAdd && <AddModal onSave={handleAdd} onClose={() => { setShowAdd(false); onReload() }} existingCustomers={existingCustomers} newProspectReady={newProspectReady} />}
+      {showAdd && <AddModal projects={projects} onSelectProject={onSelectProject?async row=>{await onSelectProject(row);setShowAdd(false)}:undefined} onSave={handleAdd} onClose={() => { setShowAdd(false); onReload() }} existingCustomers={existingCustomers} newProspectReady={newProspectReady} />}
     </div>
   )
 }

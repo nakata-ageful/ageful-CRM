@@ -42,6 +42,23 @@ const render=()=>{index=0;return AddModal(props)}
 const button=(tree,label)=>nodes(tree,e=>e.type==='button'&&e.props.children===label)[0]
 function plant(value){nodes(render(),e=>e.type==='input'&&e.props.placeholder==='鹿嶋市武井')[0].props.onChange({target:{value}})}
 async function test(){
+ reset()
+ const selected=[]
+ props.projects=[{id:31,plant_name:'同名',customer_name:'所有者A',site_address:'東区'},
+   {id:32,plant_name:'同名',customer_name:'所有者B',site_address:'西区'},
+   {id:33,plant_name:'同名',archived_at:'2026-01-01'}]
+ props.onSelectProject=async row=>selected.push(row.id)
+ button(render(),'既存発電所').props.onClick()
+ const choices=()=>nodes(render(),e=>e.type==='button'&&text(e).includes('発電所ID'))
+ assert.equal(choices().length,2)
+ assert.equal(button(render(),'保存する'),undefined)
+ nodes(render(),e=>e.props.type==='search')[0].props.onChange({target:{value:'西区'}})
+ assert.equal(choices().length,1)
+ const choose=choices()[0].props.onClick
+ choose();choose();await Promise.resolve()
+ assert.deepEqual(selected,[32])
+ assert.equal(submitted.length,0)
+
  reset(false)
  let tree=render()
  assert.equal(button(tree,'顧客未定').props.disabled,true)

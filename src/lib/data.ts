@@ -480,6 +480,15 @@ export async function getBillingRows(): Promise<BillingRow[]> {
 
 // ── Prospects ─────────────────────────────────────────────
 
+// Look up the specific plant even if the case predates the latest 1,000 list rows.
+export async function getOpenTransfers(projectId:number):Promise<Prospect[]> {
+  if(!hasSupabaseEnv)return prospectStore.getAll().filter(p=>p.ownership_project_id===projectId&&p.ownership_state==='open')
+  const {data,error}=await db().from('prospects').select('*')
+    .eq('ownership_project_id',projectId).eq('ownership_state','open').limit(2)
+  if(error)throw error
+  return (data??[]) as Prospect[]
+}
+
 export async function getProspects(): Promise<Prospect[]> {
   if (!hasSupabaseEnv) return prospectStore.getAll().filter(p => [p.new_project_id, p.ownership_project_id].every(id => id == null || activeMockProject(id)))
   const client = supabase!

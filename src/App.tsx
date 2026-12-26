@@ -1,13 +1,13 @@
 import {prospectCustomerDisplay} from './lib/prospect-customer-display'
 import {customerDisplayName} from './lib/customer-search'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ToastProvider } from './components/Toast'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { hasSupabaseEnv,billingAuthCheck,billingRuntimePreview } from './lib/supabase'
 import {
   getDashboard, getCustomers, getProjects, getProjectDetail,
   getCustomerDetail, getMaintenanceResponses, getMaintenanceResponseById,
-  getBillingRows, getProspects, getProspectById,
+  getBillingRows, getOpenTransfers, getProspects, getProspectById,
   getProjectIdByCustomerId, getPeriodicMaintenance,
 } from './lib/data'
 import type {
@@ -292,6 +292,30 @@ function MainApp() {
     }
   }
 
+  const startingTransfer=useRef(false)
+  async function openActiveProspect(projectId:number){
+    const active=await getOpenTransfers(projectId)
+    if(!active.length)return false
+    if(active.length>1)throw Error('この発電所には手続き中の見込みが複数あります。見込み管理で確認してください。')
+    setProspectDetail(active[0])
+    setView('prospect-detail',active[0].id)
+    setTransferOpen(false)
+    return true
+  }
+
+  async function selectExistingPlant(row:ProjectRow){
+    if(await openActiveProspect(row.id))return
+    const detail=await getProjectDetail(row.id)
+    if(!detail||detail.project.archived_at||detail.contract?.archived_at)throw Error('使用中の発電所を選択してください。')
+    if(!detail.contract)throw Error('契約情報を確認できません。発電所詳細をご確認ください。')
+    if(detail.project.customer_pending)throw Error('新規案件の顧客を先に設定してください。')
+    if(detail.project.customer_id!==row.customer_id)throw Error('所有者が変わりました。一覧を再読み込みしてください。')
+    setProjectDetail(detail)
+    setTransferProspect(null)
+    setTransferEntry('choose')
+    setTransferOpen(true)
+  }
+
   async function reloadProspects() {
     const pr = await getProspects()
     setProspects(pr)
@@ -330,6 +354,21 @@ function MainApp() {
     setMobileNavOpen(false)
   }
 
+
+  const projectId=projectDetail?.project.id
+  const ownerLabel=(id:unknown)=>{
+    const owner=customers.find(c=>c.id===id)
+    return owner?customerDisplayName(owner):id==null?'未確認':'顧客ID '+String(id)
+  }
+  const ownerChanges=[
+    ...(runtime?.transfers??[]).filter(t=>t.project_id===projectId).map(t=>({
+      key:'transfer-'+t.id,date:String(t.transfer_date??''),from:t.from_customer_id,to:t.to_customer_id,
+    })),
+    ...(runtime?.ownershipWorkflowEvents??[]).filter(e=>e.project_id===projectId&&e.action==='unknown').map(e=>({
+      key:'unknown-'+e.operation_key,date:String(e.effective_on??''),
+      from:(e.before_snapshot as {project?:{customer_id?:number|null}}|null)?.project?.customer_id,to:null,
+    })),
+  ].sort((a,b)=>b.date.localeCompare(a.date))
 
   return (
     <ErrorBoundary>
@@ -401,9 +440,17 @@ function MainApp() {
               <ProjectDetailView
                 onViewCanonicalProject={navToProjectDetail}
                 canonicalProjectName={projectRows.find(p=>p.id===projectDetail.project.canonical_project_id)?.plant_name||projectRows.find(p=>p.id===projectDetail.project.canonical_project_id)?.project_name}
-                ownershipStatus={runtime?.ownershipWorkflowReady&&prospects.some(p=>p.ownership_project_id===projectDetail.project.id&&p.ownership_state==='open')?<div className="notice">
+                ownershipStatus={<>
+                  {runtime&&billingHistory&&<details key={projectDetail.project.id} className="card">
+                    <summary style={{cursor:'pointer'}}>所有者の変更履歴</summary>
+                    {ownerChanges.map(change=><p key={change.key}>
+                      {change.date||'変更日未記入'}　{ownerLabel(change.from)} → {ownerLabel(change.to)}
+                    </p>)}
+                    {!ownerChanges.length&&<p>所有者の変更履歴はありません。</p>}
+                  </details>}
+                  {runtime?.ownershipWorkflowReady&&prospects.some(p=>p.ownership_project_id===projectDetail.project.id&&p.ownership_state==='open')?<div className="notice">
                   引継ぎの見込み：{prospects.filter(p=>p.ownership_project_id===projectDetail.project.id&&p.ownership_state==='open').map(p=><button type="button" className="link-btn" key={p.id} onClick={()=>void navToProspectDetail(p.id)}>{p.candidate_customer_id?`${prospectCustomerDisplay(p,customers).name}（手続き中）`:'引継ぎ先未定'}</button>)}
-                </div>:projectDetail.project.customer_pending?<div className="notice">顧客未定：{prospects.filter(p=>p.new_project_id===projectDetail.project.id).map(p=><button type="button" className="link-btn" key={p.id} onClick={()=>void navToProspectDetail(p.id)}>見込みを開いて顧客を設定</button>)}</div>:undefined}
+                </div>:projectDetail.project.customer_pending?<div className="notice">顧客未定：{prospects.filter(p=>p.new_project_id===projectDetail.project.id).map(p=><button type="button" className="link-btn" key={p.id} onClick={()=>void navToProspectDetail(p.id)}>見込みを開いて顧客を設定</button>)}</div>:undefined}</>}
                 onAddRoutine={runtime&&!projectReadOnly?addRoutineInvoice:undefined}
                 billingCycleSettings={runtime&&projectDetail.contract&&!projectReadOnly?<BillingCycleSettings key={`${projectDetail.project.id}:${JSON.stringify(runtime.cycleRules)}`} contract={projectDetail.contract} units={runtime.units} rules={runtime.cycleRules??[]}
                   onSave={runtime.cycleRulesReady?async value=>{await saveRuntime({action:'cycle_rule',value:{projectId:projectDetail.project.id,contract:projectDetail.contract,
@@ -508,7 +555,7 @@ function MainApp() {
               <CsvImport onReload={loadAll} />
             )}
             {view === 'prospects' && (
-              <Prospects
+              <Prospects projects={projectRows} onSelectProject={runtime?.ownershipWorkflowReady?selectExistingPlant:undefined}
                 newProspectReady={runtime?.newProspectReady===true}
                 prospects={prospects}
                 customers={customers}
@@ -524,6 +571,7 @@ function MainApp() {
             )}
             {view === 'prospect-detail' && prospectDetail && (
               <ProspectDetailView
+                ownerName={projectRows.find(row=>row.id===prospectDetail.ownership_project_id)?.customer_name}
                 prospect={prospectDetail}
                 onBack={() => { setView('prospects'); reloadProspects() }}
                 onViewCustomer={navToCustomerDetail}
@@ -563,8 +611,11 @@ function MainApp() {
             )}
           </>
         )}
-        {transferOpen&&runtime&&projectDetail?.contract&&!projectReadOnly&&<Modal title="所有者を変更" width={1100} closeDisabled={transferBusy} onClose={()=>setTransferOpen(false)}>
-          {runtime.ownershipWorkflowReady&&transferEntry==='choose'?<OwnershipWorkflowPanel project={projectDetail.project} customers={customers}
+        {transferOpen&&runtime&&projectDetail?.contract&&!projectReadOnly&&<Modal title={view==='prospects'?'既存発電所の引継ぎ見込み':'所有者を変更'} width={1100} closeDisabled={transferBusy} onClose={()=>setTransferOpen(false)}>
+          {runtime.ownershipWorkflowReady&&transferEntry==='choose'?<OwnershipWorkflowPanel startOnly={view==='prospects'}
+            onOpenActive={prospects.some(p=>p.ownership_project_id===projectDetail.project.id&&p.ownership_state==='open')
+              ?async()=>{if(!await openActiveProspect(projectDetail.project.id))await reloadProspects()}:undefined}
+            project={projectDetail.project} customers={customers}
             onBusyChange={setTransferBusy} pendingCustomerInput={pendingCustomerInput} onPendingCustomerChange={setPendingCustomerInput}
             onCreateCustomer={createOwnershipCustomer} onReloadCustomers={reloadOwnershipCustomers}
             onDirect={()=>{
@@ -574,20 +625,26 @@ function MainApp() {
             }}
             onSave={async(action,customerId,date,reason)=>{
               const pid=projectDetail.project.id
-              await saveRuntime({action:'ownership_workflow',value:{action,value:{projectId:pid,project:projectDetail.project,customerId,date:date||null,reason}}})
-              setTransferOpen(false)
-              if(action==='start'){
-                const list=await getProspects(),matches=list.filter(p=>p.ownership_project_id===pid&&p.ownership_state==='open'&&p.candidate_customer_id===customerId)
-                setProspects(list)
-                if(matches.length===1)await navToProspectDetail(matches[0].id)
-                else setView('prospects')
-              }
+              if(startingTransfer.current)return
+              startingTransfer.current=true
+              try{
+                if(action==='start'&&await openActiveProspect(pid))return
+                try{
+                  await saveRuntime({action:'ownership_workflow',value:{action,value:{projectId:pid,project:projectDetail.project,customerId,date:date||null,reason}}})
+                }catch(error){
+                  // Another operator may have committed between the initial read and INSERT.
+                  if(action==='start'&&!await hasPendingBillingRuntime()&&await openActiveProspect(pid))return
+                  throw error
+                }
+                setTransferOpen(false)
+                if(action==='start'&&!await openActiveProspect(pid))setView('prospects')
+              }finally{startingTransfer.current=false}
             }}/>:<OwnershipTransferEditor project={projectDetail.project} contract={projectDetail.contract} customers={customers}
             initialOwnerId={transferProspect?.candidate_customer_id??undefined}
             workflow={transferProspect?{applyStatus:transferProspect.apply_status,contractStatus:transferProspect.contract_status}:undefined}
             onBusyChange={setTransferBusy}
             pendingCustomerInput={pendingCustomerInput} onPendingCustomerChange={setPendingCustomerInput}
-            onCreateCustomer={createOwnershipCustomer}
+            onCreateCustomer={transferProspect?undefined:createOwnershipCustomer}
             onReloadCustomers={reloadOwnershipCustomers}
             units={runtime.units.filter(u=>u.projectId===projectDetail.project.id)}
             managementEvents={runtime.managementEvents.filter(e=>e.project_id===projectDetail.project.id)}

@@ -17,8 +17,8 @@ const fixture = {
     {id:13,plant_name:'架空北',customer_id:null,archived_at:'2026-10-01'},
   ],
   contracts: [
-    {id:21,project_id:11,plan_weeding:'年2回', billing_method:'請求書'},
-    {id:22,project_id:11,plan_weeding:'年1回', archived_at:'2026-12-01'},
+    {id:21,annual_maintenance_inc:55000,project_id:11,plan_weeding:'年2回', billing_method:'請求書'},
+    {id:22,annual_maintenance_inc:99999,project_id:11,plan_weeding:'年1回', archived_at:'2026-12-01'},
     {id:23,project_id:99},
   ],
   billing_units:[1,2].map(id=>({id,project_id:11,contract_id:21,recipient_customer_id:3,collection_method:'invoice',
@@ -57,17 +57,23 @@ const fixture = {
       await button.waitFor()
       const groups = panel.locator('.export-targets').getByRole('checkbox')
       const labels = await panel.locator('.export-targets label').allTextContents()
-      assert.equal(labels.length,7)
+      assert.equal(labels.length,8)
+      assert.equal(await page.locator(".export-tools").getByText(/各回の請求CSV|金額確認CSV/).count(),0)
       for(const box of await groups.all()) await box.uncheck()
       assert.ok(await button.isDisabled())
       for(const [id,wanted] of Object.entries({
         projects:['発電所','顧客'], combined:['発電所','顧客','契約'], customers:['顧客'], contracts:['契約'],
         prospects:['発電所','顧客','見込み'],maintenance:['発電所','保守対応'],billing:['発電所','顧客','契約','請求'],
-        all:labels,periodic:['発電所','定期保守'],
+        amounts:["金額確認"], all:labels,units:["請求"],periodic:['発電所','定期保守'],
       })){
         for(const [i,label] of labels.entries()) await groups.nth(i).setChecked(wanted.includes(label))
+        if(id==='units'){
+          await panel.locator('.export-fields summary').click()
+          await panel.getByLabel('請求の全列を選択').check()
+          await panel.locator('.export-fields summary').click()
+        }
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-        if(id==='projects'||id==='combined')await page.screenshot({path:path.join(output,id+width+'.png'),animations:"disabled",fullPage:true})
+        if(id==='amounts'||id==='combined')await page.screenshot({path:path.join(output,id+width+'.png'),animations:"disabled",fullPage:true})
         await panel.getByRole('button',{name:'実データで確認'}).click()
         await panel.getByRole('button',{name:'見本に戻す'}).waitFor({timeout:2500})
         const displayed=await panel.locator('tr').evaluateAll(tr=>tr.map(r=>Array.from(r.cells,c=>c.textContent)))

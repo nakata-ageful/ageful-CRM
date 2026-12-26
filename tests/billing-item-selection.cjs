@@ -29,16 +29,14 @@ assert.equal((html.match(/type="checkbox"/g)||[]).length,6)
 assert.ok(!html.includes('disabled=""'))
 assert.ok(renderToStaticMarkup(React.createElement(Component,{contract})).includes('disabled=""'))
 // Execute the actual export function without rendering or loading the app and its services.
-const source=fs.readFileSync(path.join(root,'src/views/CsvImport.tsx'),'utf8'),ast=ts.createSourceFile('CsvImport.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX)
-const names=new Set(['KINGAKU_COLS','colLetter','buildKingakuCsv','csvEscape'])
-const snippets=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.has(n.name?.text)||ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>names.has(d.name.getText(ast)))).map(n=>n.getText(ast)).join('\n')
-const exported={};vm.runInNewContext(ts.transpileModule(snippets+'\nexports.build=buildKingakuCsv',{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,{exports:exported,customerDisplayName:load('src/lib/customer-search.ts').customerDisplayName,billingItemSummary:summary,annualBillableTotalInc,managementBillingContract,managementEventFromStorage,managementActiveOn})
+const {tableCsv,defaults}=load('src/lib/table-export.ts')
+const exported={build:(data,date)=>tableCsv(data,['amounts'],defaults(['amounts']),date)}
 const tables={customers:[{id:1,name:'テスト顧客'}],projects:[{id:1,customer_id:1,plant_name:'テスト発電所'}],contracts:[{...contract,project_id:1}]}
 const before=JSON.stringify(tables),csv=exported.build(tables),lines=csv.split('\n')
 assert.ok(lines[0].includes('自社請求対象額'));assert.ok(lines[0].includes('年次保守料：自社請求対象'))
 assert.ok(lines[1].includes('70000,対象外（記録のみ）,対象,対象,対象,対象,対象,100000,'))
 assert.ok(lines[2].includes('=SUM(S2:S2)'));assert.equal(JSON.stringify(tables),before)
-assert.ok(exported.build({}).includes('自社請求対象額'))
+assert.ok(exported.build({projects:[],contracts:[],customers:[]}).includes('自社請求対象額'))
 const ended={...tables,project_management_events:[{id:1,project_id:1,scope:'all',action:'end',effective_date:'2026-08-15',reason:'終了'}]}
 assert.ok(exported.build(ended,'2026-08-16').includes('0,対象外（記録のみ）,対象外（記録のみ）'))
 assert.ok(exported.build(ended,'2026-08-16').includes('全取引終了,2026-08-16'))

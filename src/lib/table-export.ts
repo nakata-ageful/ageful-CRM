@@ -1,3 +1,4 @@
+import {amountFields,amountReader,colLetter,feeKeys,sumKeys} from './export-amounts'
 import { billingUnitFromStorage } from './billing-unit-storage'
 import { billingUnitStatusLabel, resolveUnitAmount } from './billing-unit'
 import type { ExportData } from './actions'
@@ -11,16 +12,18 @@ export const targets: Record<string, {label: string; fields: string[]}> = {
   projects: {label:'発電所', fields:['plant_display','grid_id','site_address','archive_status']},
   customers: {label:'顧客', fields:['display_name','phone']},
   contracts: {label:'契約', fields:['id','maintenance_start_date','billing_method','archive_status']},
-  billing_units: {label:'請求', fields:['recipient','scheduled','status','amount','basis']},
+  billing_units: {label:'請求', fields:['plant','recipient','scheduled','status','amount','basis']},
+  amounts: {label:'金額確認', fields:amountFields.map(f=>f.key)},
   annual_records: {label:'請求記録', fields:['year','billing_date','received_date','status']},
   maintenance_responses: {label:'保守対応', fields:['response_no','inquiry_date','status','situation']},
   periodic_maintenance: {label:'定期保守', fields:['record_date','work_type','content']},
   prospects: {label:'見込み', fields:['candidate_display','project_name','apply_status','contract_status']},
 }
 const billFields = Object.entries({
-  recipient:'請求先', scheduled:'予定日', status:'請求状況', amount:'金額（税込）', basis:'金額区分',
+  plant:'発電所名', recipient:'請求先', scheduled:'予定日', status:'請求状況', amount:'金額（税込）', basis:'金額区分',
   issued:'発行日', received:'入金日', method:'請求方法', year:'対象年', round:'対象回', id:'請求回ID',
-  start:'保守期間開始', end:'保守期間終了',
+  start:'保守期間開始', end:'保守期間終了', period:'保守期間の確認', projectId:'発電所ID', recipientId:'請求先ID',
+  planned:'予定額（税込）', frozen:'確定額（税込）', note:'備考',
 }).map(([key,label])=>({key,label}))
 
 export function defaults(keys: string[]): Selection {
@@ -30,6 +33,7 @@ export function defaults(keys: string[]): Selection {
 // Computed display fields are opt-in. Never expand the JSON allowlist.
 export function csvTables(keys: string[]) {
   return keys.map(key => {
+    if (key === 'amounts') return { key, label: targets[key].label, fields: amountFields }
     if (key === 'billing_units') return { key, label: targets[key].label, fields: billFields }
     const table = EXPORT_FIELD_DEFS.find(t => t.key === key)!
     const fields = table.fields.map(f => {
@@ -54,8 +58,16 @@ export function csvTables(keys: string[]) {
 }
 
 export function columnsFor(keys: string[], selection: Selection) {
-  const columns = csvTables(keys).flatMap(t => t.fields.filter(f => selection[t.key]?.[f.key] === true)
+  const selected = csvTables(keys).flatMap(t => t.fields.filter(f => selection[t.key]?.[f.key] === true)
     .map(f => ({ ...f, table: t.key, group: t.label })))
+  const columns = selected.filter(c=>{
+    if (c.key === 'plant') {
+      if (keys.includes('projects') && selection.projects?.plant_display) return false
+      return c.table !== 'amounts' || !keys.includes('billing_units') || !selection.billing_units?.plant
+    }
+    if (c.table === 'amounts' && c.key === 'owner') return !keys.includes('customers') || !selection.customers?.display_name
+    return true
+  })
   const priority = ['plant_display', 'grid_id', 'site_address', 'display_name', 'phone', 'candidate_display']
   const rank = (key: string) => priority.includes(key) ? priority.indexOf(key) : priority.length
   return columns.sort((a,b) => rank(a.key) - rank(b.key)).map(c => ({
@@ -73,21 +85,23 @@ function index(rows: Row[]) {
   return map
 }
 
-type Source = ExportData & { billing_units?: Row[] }
-const details = ['billing_units','annual_records','maintenance_responses','periodic_maintenance','prospects']
+type Source = ExportData & { billing_units?: Row[]; project_management_events?: Row[] }
+const details = ['amounts','billing_units','annual_records','maintenance_responses','periodic_maintenance','prospects']
 export function rowUnit(keys: string[]) {
   const types = keys.filter(k=>details.includes(k) || k === 'contracts')
   if (types.length > 1) return '種類別に1件1行'
+  if (types[0] === 'amounts') return '発電所ごとに1行'
   if (types[0] === 'billing_units') return '保存済みの請求ごとに1行'
   return (targets[types[0] ?? keys[0]]?.label ?? '') + 'ごとに1行'
 }
 
 // Emit each independent detail once. Only the stored contract ID can attach a bill
 // to a contract. Never pair sibling histories by project, name, position or date.
-function records(data: Source, keys: string[]) {
+function records(data: Source, keys: string[], asOf?:string) {
   const has = (key:string) => keys.includes(key)
-  if (has('annual_records') && data.version === 2) throw Error('各回の請求CSVをご利用ください。')
+  if (has('annual_records') && data.version === 2) throw Error('出力する情報で「請求」を選んでください。')
   for (const key of keys) {
+    if (key === 'amounts') continue
     if (!Array.isArray(data[key as keyof Source])) throw Error('対象データを取得できませんでした。')
   }
   const owners = index(data.customers)
@@ -108,6 +122,9 @@ function records(data: Source, keys: string[]) {
     const contract = contracts.get(raw.contract_id)
     const recipient = owners.get(unit.recipientId)
     const billing_units = {
+      plant:plants.get(unit.projectId)?.plant_name || plants.get(unit.projectId)?.project_name || '発電所ID '+unit.projectId,
+      projectId:unit.projectId, recipientId:unit.recipientId, period:unit.periodStart && unit.periodEnd?'保存済み':'要確認',
+      planned:unit.plannedAmount, frozen:unit.frozenAmount, note:unit.planNote,
       id:unit.id, recipient:recipient ? displayName(recipient) : '請求先要確認',
       scheduled:unit.scheduledDate, issued:unit.issuedOn, received:unit.receivedOn,
       method:unit.method, year:unit.serviceYear, round:unit.roundLabel,
@@ -128,6 +145,14 @@ function records(data: Source, keys: string[]) {
     const candidate = owners.get(r.ownership_project_id != null ? r.candidate_customer_id : r.converted_customer_id)
     const conflict = r.ownership_project_id != null && r.new_project_id != null && r.ownership_project_id !== r.new_project_id
     add('prospects',{prospects:r,candidate},conflict ? undefined : plants.get(id))
+  }
+  if (has('amounts')) {
+    const read = amountReader(data.contracts, data.project_management_events ?? [], asOf)
+    for (const p of data.projects) {
+      const owner = owners.get(p.customer_id)
+      const {contract, amounts} = read(p,owner ? displayName(owner) : '')
+      add('amounts',{amounts},p,contract)
+    }
   }
   if (has('contracts')) for (const c of data.contracts) {
     if (!used.has(c)) add('contracts',{},plants.get(c.project_id),c)
@@ -163,15 +188,17 @@ function quote(text: string) {
   return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text
 }
 
-export function exportGrid(data: Source, keys: string[], selection: Selection, limit = Infinity) {
+export function exportGrid(data: Source, keys: string[], selection: Selection, limit = Infinity, asOf?:string) {
   const columns = columnsFor(keys, selection)
-  if (!columns.length || keys.some(k=>!columns.some(c=>c.table===k))) throw Error('各対象から列を選んでください。')
-  const all = records(data, keys)
-  const showType = keys.length > 1 && keys.some(k=>details.includes(k))
+  if (!columns.length || keys.some(k=>!csvTables([k])[0].fields.some(f=>selection[k]?.[f.key]))) throw Error('各対象から列を選んでください。')
+  const all = records(data, keys, asOf)
+  const money = (c:typeof columns[number]) => c.table==='amounts' && sumKeys.has(c.key)
+  const showType = (keys.length > 1 && keys.some(k=>details.includes(k))) || money(columns[0])
   const headers = columns.map(c=>c.label)
   if (showType) headers.unshift('種類')
   const rows = all.slice(0,limit).map(({record:row,kind}) => {
     const cells = columns.map(({table, key}) => {
+      if (key==='plant' && table==='billing_units' && !row.billing_units && selection.amounts?.plant) return cell(row.amounts?.plant)
       const r = row[table]
       if (!r) return ''
       if (key === 'archive_status') return r.archived_at == null ? '通常' : '保管済み'
@@ -188,11 +215,36 @@ export function exportGrid(data: Source, keys: string[], selection: Selection, l
     if (showType) cells.unshift(targets[kind].label)
     return cells
   })
-  return {headers,rows,total:all.length}
+  const footer = columns.some(money) ? columns.map(c=>money(c)
+    ? String(all.reduce((total,r)=>total+Number(r.record.amounts?.[c.key] ?? 0),0)) : '') : null
+  if (footer) {
+    if (showType) footer.unshift('')
+    footer[0]='合計'
+  }
+  return {headers,rows,total:all.length,footer,columns,showType}
 }
 
-export function tableCsv(data: Source, keys: string[], selection: Selection) {
-  const { headers, rows } = exportGrid(data, keys, selection)
+export function tableCsv(data: Source, keys: string[], selection: Selection, asOf?:string) {
+  const { headers, rows, footer, columns, showType } = exportGrid(data, keys, selection, Infinity, asOf)
+  if (footer) {
+    // Only generate formulas from known column positions. Never interpolate source text.
+    const offset = Number(showType)
+    const position = (key:string) => columns.findIndex(c=>c.table==='amounts' && c.key===key)
+    const annual = position('annual')
+    const start = position(feeKeys[0])
+    if (annual>=0 && start>=0 && feeKeys.every((key,i)=>position(key)===start+i)) {
+      const first = colLetter(start+offset), last = colLetter(start+offset+feeKeys.length-1)
+      rows.forEach((row,i)=>{
+        if (row[annual+offset] !== '') row[annual+offset]='=SUM('+first+(i+2)+':'+last+(i+2)+')'
+      })
+    }
+    if (rows.length) columns.forEach((c,i)=>{
+      if (c.table !== 'amounts' || !sumKeys.has(c.key)) return
+      const letter = colLetter(i+offset)
+      footer[i+offset]='=SUM('+letter+'2:'+letter+(rows.length+1)+')'
+    })
+    rows.push(footer)
+  }
   return [headers,...rows].map(row=>row.map(quote).join(',')).join('\r\n')
 }
 
@@ -202,7 +254,7 @@ export const exampleData: Source = {
   customers:[{id:1,name:'見本 太郎',phone:'000-0000-0000'},{id:2,name:'見本 花子',phone:'000-0000-0001'}],
   projects:['東','西'].map((name,i)=>({id:i+1,plant_name:name+'発電所',grid_id:'DEMO00000'+i,
     customer_id:i+1,site_address:'見本町'+(i+1)+'丁目'})),
-  contracts:[1,2].map(id=>({id,project_id:id,maintenance_start_date:'2026-04-01',billing_method:'請求書'})),
+  contracts:[1,2].map(id=>({id,project_id:id,annual_maintenance_inc:id*55000,maintenance_start_date:'2026-04-01',billing_method:'請求書'})),
   billing_units:[1,2].map(id=>({id,project_id:id,contract_id:id,recipient_customer_id:id,collection_method:'invoice',
     service_year:2026,round_number:1,service_month:null,scheduled_date:'2026-03-01',issued_on:null,received_on:null,
     payment_due_on:null,revision:0,lifecycle:'planned',planned_amount:55000*id,frozen_amount:null,frozen_at:null,frozen_line_items:null})),

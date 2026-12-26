@@ -1,96 +1,13 @@
 import { targets, defaults, csvTables, exportGrid, exampleData, rowUnit, tableCsv } from '../lib/table-export'
 import { crmExclusions, selectedJson } from '../lib/outbound-export'
-import {customerDisplayName} from '../lib/customer-search'
 import { useRef, useState } from 'react'
 import type { CsvImportRow, BillingImportRow } from '../types'
 import { bulkImportProjects, exportAllData, restoreAllData } from '../lib/actions'
 import { useToast } from '../components/Toast'
 import { EXPORT_FIELD_DEFS } from '../lib/export-fields'
-import { annualBillableTotalInc } from '../lib/billing'
-import {billingItemSummary} from '../lib/billing-item-selection'
-import {managementBillingContract,managementEventFromStorage,managementActiveOn} from '../lib/management-lifecycle'
-import type { Contract } from '../types'
 import { hasSupabaseEnv } from '../lib/supabase'
 import { RESTORE_DISABLED_MESSAGE } from '../lib/restore-safety'
 import { billingRuntimeEnabled } from '../lib/billing-runtime'
-import {buildBillingUnitCsv,downloadBillingUnitCsv} from '../lib/billing-unit-csv'
-import {billingUnitFromStorage} from '../lib/billing-unit-storage'
-
-/** 金額確認CSVの費目列（契約テーブルの金額カラムと対応） */
-const KINGAKU_COLS = [
-  { key: 'annual_maintenance_inc', label: '年次保守料（税込）' },
-  { key: 'land_cost_monthly', label: '土地賃料（年間）' },
-  { key: 'insurance_fee', label: '火災保険料' },
-  { key: 'local_association_fee', label: '自治会費' },
-  { key: 'communication_fee', label: '通信費' },
-  { key: 'other_fee', label: 'その他費用' },
-] as const
-
-/** 列インデックス（0始まり）を Excel の列名（A, B, ... Z, AA...）に変換 */
-function colLetter(idx: number): string {
-  let s = ''
-  let n = idx + 1
-  while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26) }
-  return s
-}
-
-/**
- * 金額確認CSV: 1行=1発電所、列=費目。最下行に費目ごとの合計、右端に発電所ごとの合計。
- * 合計セルは Excel の数式（=SUM(...)）で出力し、開いた側で再計算できるようにする。
- * 「年間総額（請求対象のみ）」はアプリの請求計算と同じ値（請求対象フラグ考慮）。
- */
-function buildKingakuCsv(tables: Record<string, Record<string, unknown>[]>, asOf?:string): string {
-  const now=new Date(),date=asOf??`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`
-  const managementEvents=(tables.project_management_events??[]).map(managementEventFromStorage)
-  const customersById = new Map((tables.customers ?? []).map(c => [c.id as number, c]))
-  const contractsByProject = new Map((tables.contracts ?? []).map(c => [c.project_id as number, c]))
-  const fixedCols = ['発電所名', '顧客名', '受託会社', '請求方法']
-  const header = [...fixedCols, ...KINGAKU_COLS.map(c => c.label), '記録額の年間合計（全費目）', '自社請求対象額（費目合計・手数料／個別金額除く）',
-    ...billingItemSummary(null).items.map(i=>`${i.label}：自社請求対象`),'対象外の記録額（年間）','請求設定の注意','管理状況（出力基準日現在）','出力基準日']
-
-  // 列位置（0始まり）。費目列は fixedCols の次から並ぶ
-  const feeStart = fixedCols.length
-  const feeEnd = feeStart + KINGAKU_COLS.length - 1
-  const rowTotalCol = feeEnd + 1
-  const billableCol = rowTotalCol + 1
-
-  const dataRows: string[][] = (tables.projects ?? []).map((p, i) => {
-    const excelRow = i + 2 // 1行目はヘッダー
-    const cust = customersById.get(p.customer_id as number)
-    const con = contractsByProject.get(p.id as number) as Contract | undefined
-    const amounts = KINGAKU_COLS.map(c => Number((con as Record<string, unknown> | undefined)?.[c.key] ?? 0) || 0)
-    const effective=con?managementBillingContract(con,managementEvents,date):undefined
-    const billable = effective ? annualBillableTotalInc(effective) : 0
-    const summary=billingItemSummary(effective)
-    // 年間合計（全費目）は費目セルの数式で
-    const rowTotalFormula = `=SUM(${colLetter(feeStart)}${excelRow}:${colLetter(feeEnd)}${excelRow})`
-    return [
-      String(p.plant_name ?? p.project_name ?? ''),
-      cust?customerDisplayName({name:String(cust.name??''),company_name:cust.company_name as string|null,is_corporate:cust.is_corporate as boolean|undefined}):'',
-      String(con?.maintenance_contractor ?? ''),
-      String(con?.billing_method ?? ''),
-      ...amounts.map(String),
-      rowTotalFormula,
-      String(billable),
-      ...summary.items.map(i=>con?(i.included?'対象':'対象外（記録のみ）'):'契約未登録'),
-      String(summary.excludedTotal),
-      [summary.hasOverrides?'各回・各月の個別金額あり':null,summary.hasFees?'手数料設定あり':null,'契約条件の集計であり請求・入金実績ではありません'].filter(Boolean).join('／'),
-      !managementActiveOn(managementEvents,p.id as number,'all',date)?'全取引終了':!managementActiveOn(managementEvents,p.id as number,'maintenance',date)?'保守終了（他費目は継続可）':'継続中',date,
-    ]
-  })
-
-  // 合計行: 各金額列を列方向に合計する数式
-  const lastDataRow = dataRows.length + 1 // データ最終行の Excel 行番号
-  const totalRow: string[] = ['合計', '', '', '']
-  for (let c = feeStart; c <= billableCol; c++) {
-    totalRow.push(dataRows.length > 0 ? `=SUM(${colLetter(c)}2:${colLetter(c)}${lastDataRow})` : '0')
-  }
-  const flagCount=billingItemSummary(null).items.length,excludedColumn=colLetter(billableCol+flagCount+1)
-  totalRow.push(...Array(flagCount).fill(''),dataRows.length>0?`=SUM(${excludedColumn}2:${excludedColumn}${lastDataRow})`:'0','','','')
-
-  return [header, ...dataRows, totalRow].map(cols => cols.map(csvEscape).join(',')).join('\n')
-}
-
 import type { ExportData } from '../lib/actions'
 
 type Props = {
@@ -704,13 +621,6 @@ function parseAuto(text: string): { rows: CsvImportRow[]; errors: string[]; isLe
 
 type ImportMode = 'project' | 'billing'
 
-/** CSV用エスケープ。オブジェクト/配列はJSON文字列化して1セルに収める */
-function csvEscape(v: unknown): string {
-  if (v == null) return ''
-  const s = typeof v === 'object' ? JSON.stringify(v) : String(v)
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-}
-
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -848,22 +758,6 @@ export function CsvImport({ onReload }: Props) {
     setState('idle')
   }
 
-  /** 金額確認CSV（発電所×費目、合計行つき）をダウンロード */
-  async function handleExportKingaku() {
-    setExporting(true)
-    try {
-      const data = await exportAllData()
-      const tables = data as unknown as Record<string, Record<string, unknown>[]>
-      const csv = buildKingakuCsv(tables)
-      const date = new Date().toISOString().slice(0, 10)
-      downloadBlob(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }), `ageful_金額確認_${date}.csv`)
-    } catch (e) {
-      alert(`エクスポートに失敗しました: ${String(e)}`)
-    } finally {
-      setExporting(false)
-    }
-  }
-
   async function handleSalesExport() {
     setExporting(true)
     try {
@@ -888,20 +782,13 @@ export function CsvImport({ onReload }: Props) {
     }catch(e){alert(`バックアップの取得に失敗しました: ${String(e)}`)}finally{setExporting(false)}
   }
 
-  async function handleUnitCsv(){setExporting(true);try{
-    const raw=await exportAllData();const data=raw as unknown as Record<string,Record<string,unknown>[]>;
-    if(raw.version!==2||!Array.isArray(data.billing_units))throw Error('新しい請求記録を取得できません');
-    const customers=new Map(data.customers.map(c=>[c.id,customerDisplayName({name:String(c.name??''),company_name:c.company_name as string|null,is_corporate:c.is_corporate as boolean|undefined})])),projects=new Map(data.projects.map(p=>[p.id,String(p.project_name??p.plant_name??p.id)]));
-    downloadBillingUnitCsv(buildBillingUnitCsv(data.billing_units.map(billingUnitFromStorage),id=>customers.get(id)??`顧客ID ${id}（名称要確認）`,id=>projects.get(id)??`発電所ID ${id}`));
-  }catch(e){alert(`各回CSVを出力できません: ${String(e)}`)}finally{setExporting(false)}}
-
   async function handleExport() {
     setExporting(true)
     try {
       const data = await exportAllData()
       const date = new Date().toISOString().slice(0, 10)
       if (isCsv) {
-        if (billingRuntimeEnabled && keys.includes('annual_records')) throw Error('各回の請求CSVをご利用ください。')
+        if (billingRuntimeEnabled && keys.includes('annual_records')) throw Error('出力する情報で「請求」を選んでください。')
         const combined = tableCsv(data, keys, fieldSel)
         downloadBlob(new Blob(['\uFEFF' + combined], { type: 'text/csv;charset=utf-8' }), `ageful_${keys.map(k=>targets[k].label).join('_')}_${date}.csv`)
       } else {
@@ -1010,9 +897,10 @@ export function CsvImport({ onReload }: Props) {
             return (
               <div key={t.key} style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', flexWrap: 'wrap', background: '#f8fafc' }}>
-                  {(!isCsv || isExpanded) && <TriCheckbox label={t.label + 'の表示中の列をすべて選択'} checked={matchedFields.every(f=>sel[f.key])}
+                  {(!isCsv || isExpanded || t.key==='billing_units' || t.key==='amounts') && <label style={{display:'flex',alignItems:'center',gap:5}}>
+                    <TriCheckbox label={t.label + (isCsv && !q ? 'の全列を選択' : 'の表示中の列をすべて選択')} checked={matchedFields.every(f=>sel[f.key])}
                     indeterminate={matchedFields.some(f=>sel[f.key]) && !matchedFields.every(f=>sel[f.key])}
-                    onChange={v => setVisibleFields(t.key, matchedFields.map(f => f.key), v)} />}
+                    onChange={v => setVisibleFields(t.key, matchedFields.map(f => f.key), v)} />{isCsv && !q && <small>全列</small>}</label>}
                   <span style={{ fontWeight: 600, fontSize: 13 }}>{t.label}</span>
                   <span style={{ fontSize: 13, color: '#475569' }}>{nSel}/{t.fields.length} 項目</span>
                   {!q && (hasMore || !isCsv) && <button
@@ -1053,9 +941,10 @@ export function CsvImport({ onReload }: Props) {
               <thead><tr>{preview.headers.map(h=><th key={h}>{h}</th>)}</tr></thead>
               <tbody>{preview.rows.map((row,i)=><tr key={i}>{row.map((value,j)=>
                 <td key={j}>{/パスワード|振替口座/.test(preview.headers[j]) && value ? '••••' : value}</td>)}</tr>)}</tbody>
+              {preview.footer && <tfoot><tr>{preview.footer.map((value,j)=><th key={j}>{value}</th>)}</tr></tfoot>}
             </table>
           </div>
-          <p>{rowUnit(keys)} · 全件（保管済みを含む）{keys.length>1 && ' · 未連携も別行で出力'}</p>
+          <p>{rowUnit(keys)}{preview.footer && ' · 契約額の全件合計付き'} · 全件（保管済みを含む）{keys.length>1 && ' · 未連携も別行で出力'}</p>
         </>}
         <button className="btn btn-main export-download" onClick={handleExport} disabled={exporting || !count || (isCsv && !preview)}>
           {exporting ? '作成中…' : isCsv ? 'CSVをダウンロード' : 'JSONをダウンロード'}
@@ -1063,9 +952,6 @@ export function CsvImport({ onReload }: Props) {
       </section>
       <details className="card export-tools">
         <summary>その他の出力・バックアップ</summary>
-        {billingRuntimeEnabled && <button className="btn btn-sub" disabled={exporting} onClick={handleUnitCsv}>各回の請求CSVをダウンロード</button>}
-        <button className="btn btn-sub" disabled={exporting} onClick={handleExportKingaku}>金額確認CSV（契約の費目別）</button>
-        <p>金額確認は契約条件の集計です。自社の請求対象外も含みます。</p>
         {billingRuntimeEnabled && <details>
           <summary>ハガキの営業除外</summary>
           <p>保管済みを除く発電所ID・設備ID・営業状況のみ。設備IDのない発電所は個別に確認してください。</p>

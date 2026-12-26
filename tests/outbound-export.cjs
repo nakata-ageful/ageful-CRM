@@ -93,7 +93,7 @@ const { tableCsv, defaults, targets, columnsFor, csvTables, exampleData, exportG
 for (const scope of [...Object.keys(targets).map(k=>[k]),Object.keys(targets)]) {
   const tables = csvTables(scope)
   const columns = columnsFor(scope,defaults(scope))
-  assert.equal(columns.length,scope.flatMap(k=>targets[k].fields).length)
+  assert.equal(columns.length,scope.flatMap(k=>targets[k].fields).length - (scope.length>1 ? 3 : 0))
   const names = columnsFor(scope,Object.fromEntries(tables.map(t=>[t.key,Object.fromEntries(t.fields.map(f=>[f.key,true]))]))).map(c=>c.label)
   assert.equal(new Set(names).size,names.length,scope)
 }
@@ -119,6 +119,20 @@ for (let mask=1;mask<2**groups.length;mask++) {
     assert.equal(amounts.join(','),'55000,110000')
   }
 }
+// Totals include every plant even with a truncated preview or partially hidden fees.
+const onlyAnnual={amounts:{annual:true}}
+const partial=exportGrid(exampleData,['amounts'],onlyAnnual,1)
+assert.equal(partial.rows.length,1)
+assert.equal(partial.footer.join(','),'合計,165000')
+assert.equal(tableCsv(exampleData,['amounts'],onlyAnnual).split('\r\n')[1],'金額確認,55000')
+assert.throws(()=>tableCsv({...exampleData,contracts:[...exampleData.contracts,{id:9,project_id:1}]},
+  ['amounts'],onlyAnnual),/契約が複数/)
+const both=['billing_units','amounts']
+const mixed=exportGrid(exampleData,both,defaults(both))
+assert.equal(mixed.rows.map(r=>r[mixed.headers.indexOf('発電所名')]).join(','),'東発電所,西発電所,東発電所,西発電所')
+assert.equal(mixed.footer[mixed.headers.indexOf('記録額の年間合計（全費目）')],'165000')
+const unsafe={...exampleData,billing_units:[{...exampleData.billing_units[0],plan_note:'=1+2'}]}
+assert.equal(tableCsv(unsafe,['billing_units'],{billing_units:{note:true}}),"備考\r\n'=1+2")
 const mismatch = {...exampleData,billing_units:[{...exampleData.billing_units[0],contract_id:2}]}
 const billKeys=['billing_units','contracts']
 const grid=exportGrid(mismatch,billKeys,defaults(billKeys))
